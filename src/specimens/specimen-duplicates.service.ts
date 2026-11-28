@@ -5,6 +5,10 @@ import { ACTIVE_SPECIMEN_WHERE } from './specimen-archive.policy';
 import {
   DuplicateConfidence,
   DuplicateMatchField,
+  DuplicateReviewGroup,
+  DuplicateReviewMatch,
+  DuplicateReviewRecord,
+  DuplicateReviewResult,
   PossibleDuplicate,
   SpecimenDuplicateCheckResult,
 } from './entities/specimen-duplicate.entity';
@@ -77,6 +81,19 @@ const EXISTING_SPECIMEN_SELECT = {
 
 type ExistingSpecimen = Prisma.specimenGetPayload<{
   select: typeof EXISTING_SPECIMEN_SELECT;
+}>;
+
+/** Everything the review page compares, on top of what the matcher reads. */
+const REVIEW_SPECIMEN_SELECT = {
+  ...EXISTING_SPECIMEN_SELECT,
+  specimen_category: true,
+  updated_at: true,
+  collection: { select: { collection_name: true } },
+  _count: { select: { specimen_lot: { where: { is_active: true } } } },
+} satisfies Prisma.specimenSelect;
+
+type ReviewSpecimen = Prisma.specimenGetPayload<{
+  select: typeof REVIEW_SPECIMEN_SELECT;
 }>;
 
 const FIELD_LABELS: Record<DuplicateMatchField, string> = {
@@ -347,6 +364,140 @@ export class SpecimenDuplicatesService {
     return this.findForCandidate(this.toCandidate(specimen), [specimenId]);
   }
 
+  /**
+   * Every active record that matches another active record, grouped for
+   * review. Uses evaluateDuplicate's rules unchanged, so the review page,
+   * the dashboard count and the per-record warning always agree.
+   *
+   * Only records sharing a normalized accession number, scientific name or
+   * common name can match, so pairs are drawn from those buckets instead of
+   * comparing every record with every other.
+   */
+  async reviewActive(): Promise<DuplicateReviewResult> {
+    const records = await this.prisma.specimen.findMany({
+      where: ACTIVE_SPECIMEN_WHERE,
+      select: REVIEW_SPECIMEN_SELECT,
+      orderBy: [{ accession_number: 'asc' }, { id: 'asc' }],
+    });
+    const normalized = records.map((record) =>
+      normalizeCandidate(this.toCandidate(record)),
+    );
+
+    const buckets = new Map<string, number[]>();
+    normalized.forEach((candidate, index) => {
+      for (const [prefix, value] of [
+        ['a', candidate.accessionNumber],
+        ['s', candidate.scientificName],
+        ['c', candidate.commonName],
+      ] as const) {
+        if (value === undefined) continue;
+        const key = `${prefix}\u0000${value}`;
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(index);
+        else buckets.set(key, [index]);
+      }
+    });
+
+    const parent = records.map((_, index) => index);
+    const root = (index: number): number => {
+      while (parent[index] !== index) {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+      }
+      return index;
+    };
+    const seen = new Set<string>();
+    const matches: {
+      first: number;
+      second: number;
+      evaluation: DuplicateEvaluation;
+    }[] = [];
+    for (const bucket of buckets.values()) {
+      for (let i = 0; i < bucket.length; i++) {
+        for (let j = i + 1; j < bucket.length; j++) {
+          const [first, second] = [bucket[i], bucket[j]].sort((a, b) => a - b);
+          const key = `${first}:${second}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const evaluation = evaluateNormalized(
+            normalized[first],
+            normalized[second],
+          );
+          if (!evaluation) continue;
+          matches.push({ first, second, evaluation });
+          parent[root(first)] = root(second);
+        }
+      }
+    }
+
+    const groups = new Map<
+      number,
+      { indexes: Set<number>; matches: typeof matches }
+    >();
+    for (const match of matches) {
+      const key = root(match.first);
+      const group = groups.get(key) ?? {
+        indexes: new Set<number>(),
+        matches: [],
+      };
+      group.indexes.add(match.first).add(match.second);
+      group.matches.push(match);
+      groups.set(key, group);
+    }
+
+    const reviewGroups: DuplicateReviewGroup[] = [...groups.values()]
+      .map((group) => ({
+        // Query order (accession number, then id) keeps groups stable.
+        records: [...group.indexes]
+          .sort((a, b) => a - b)
+          .map((index) => this.toReviewRecord(records[index])),
+        matches: group.matches.map(
+          ({ first, second, evaluation }): DuplicateReviewMatch => ({
+            firstSpecimenId: records[first].id,
+            secondSpecimenId: records[second].id,
+            confidence: evaluation.confidence,
+            matchedFields: evaluation.matchedFields,
+            differingFields: evaluation.differingFields,
+            message: describeDuplicate(evaluation),
+          }),
+        ),
+      }))
+      .sort(compareReviewGroups);
+
+    return {
+      recordCount: reviewGroups.reduce(
+        (total, group) => total + group.records.length,
+        0,
+      ),
+      groupCount: reviewGroups.length,
+      groups: reviewGroups,
+    };
+  }
+
+  /** The dashboard's number: distinct records needing review, as listed by reviewActive. */
+  async countRecordsNeedingReview(): Promise<number> {
+    return (await this.reviewActive()).recordCount;
+  }
+
+  private toReviewRecord(record: ReviewSpecimen): DuplicateReviewRecord {
+    const provenance = record.specimen_provenance;
+    return {
+      specimenId: record.id,
+      accessionNumber: record.accession_number,
+      commonName: record.common_name,
+      scientificName: record.scientific_name,
+      specimenCategory: record.specimen_category,
+      status: record.status as SpecimenStatus,
+      collectionName: record.collection?.collection_name ?? null,
+      collector: provenance?.collector ?? null,
+      donor: provenance?.donor ?? null,
+      collectionLocation: provenance?.collection_location ?? null,
+      collectionDate: this.toCandidate(record).collectionDate ?? null,
+      activeLotCount: record._count.specimen_lot,
+      updatedAt: record.updated_at,
+    };
+  }
+
   private buildLookupWhere(
     candidates: DuplicateCandidate[],
     excludeSpecimenIds: string[],
@@ -418,6 +569,24 @@ export class SpecimenDuplicatesService {
       message: describeDuplicate(evaluation),
     };
   }
+}
+
+/** High-confidence groups first, then larger groups, then by first accession number. */
+function compareReviewGroups(
+  a: DuplicateReviewGroup,
+  b: DuplicateReviewGroup,
+): number {
+  const high = (group: DuplicateReviewGroup) =>
+    group.matches.some(
+      (match) => match.confidence === DuplicateConfidence.HIGH,
+    );
+  if (high(a) !== high(b)) return high(a) ? -1 : 1;
+  if (a.records.length !== b.records.length) {
+    return b.records.length - a.records.length;
+  }
+  return (a.records[0].accessionNumber ?? '').localeCompare(
+    b.records[0].accessionNumber ?? '',
+  );
 }
 
 function comparePossibleDuplicates(

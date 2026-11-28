@@ -81,3 +81,96 @@ export class SpecimenCreateResult extends Specimen {
   })
   duplicateCheckAvailable!: boolean;
 }
+
+/** One record in a duplicate review group, with the values a curator compares. */
+export class DuplicateReviewRecord {
+  @ApiProperty()
+  specimenId!: string;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  accessionNumber!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  commonName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  scientificName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  specimenCategory!: string | null;
+
+  @ApiProperty({ enum: SpecimenStatus })
+  status!: SpecimenStatus;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  collectionName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  collector!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  donor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  collectionLocation!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: 'YYYY-MM-DD',
+  })
+  collectionDate!: string | null;
+
+  @ApiProperty({
+    description:
+      'Active lots. Archiving is refused while any remain; they are resolved through the inventory workflow.',
+  })
+  activeLotCount!: number;
+
+  @ApiProperty()
+  updatedAt!: Date;
+}
+
+/** Why two records in a group matched, using the same rules as the live check. */
+export class DuplicateReviewMatch {
+  @ApiProperty()
+  firstSpecimenId!: string;
+
+  @ApiProperty()
+  secondSpecimenId!: string;
+
+  @ApiProperty({ enum: DuplicateConfidence })
+  confidence!: DuplicateConfidence;
+
+  @ApiProperty({ enum: DuplicateMatchField, isArray: true })
+  matchedFields!: DuplicateMatchField[];
+
+  @ApiProperty({ enum: DuplicateMatchField, isArray: true })
+  differingFields!: DuplicateMatchField[];
+
+  @ApiProperty()
+  message!: string;
+}
+
+/** Records connected by one or more matches (A~B and B~C put A, B and C together). */
+export class DuplicateReviewGroup {
+  @ApiProperty({ type: [DuplicateReviewRecord] })
+  records!: DuplicateReviewRecord[];
+
+  @ApiProperty({ type: [DuplicateReviewMatch] })
+  matches!: DuplicateReviewMatch[];
+}
+
+export class DuplicateReviewResult {
+  @ApiProperty({
+    description:
+      'Distinct active records that match at least one other active record. The dashboard shows this same number.',
+  })
+  recordCount!: number;
+
+  @ApiProperty({ description: 'Number of groups' })
+  groupCount!: number;
+
+  @ApiProperty({ type: [DuplicateReviewGroup] })
+  groups!: DuplicateReviewGroup[];
+}

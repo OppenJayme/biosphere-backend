@@ -29,9 +29,11 @@ import { SpecimenRecordService } from './specimen-record.service';
   imports: [PrismaModule, SpecimenLotsModule],
   controllers: [
     SpecimenDetailsController,
+    // Before SpecimensController, whose GET :id would otherwise claim
+    // GET /specimens/possible-duplicates.
+    SpecimenDuplicatesController,
     SpecimensController,
     SpecimenImportController,
-    SpecimenDuplicatesController,
     SpecimenTaxonomyController,
     SpecimenProvenanceController,
     SpecimenMediaController,
