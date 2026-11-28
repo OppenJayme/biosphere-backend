@@ -227,6 +227,32 @@ export class SearchSpecimensQueryDto {
   @IsISO8601({ strict: true })
   createdTo?: string;
 
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 1000000,
+    description:
+      'Total quantity across active lots is at least this. A record with no active lot counts as 0.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  minQuantity?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 1000000,
+    description:
+      'Total quantity across active lots is at most this. A record with no active lot counts as 0.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  maxQuantity?: number;
+
   @ApiPropertyOptional({ default: 1, minimum: 1, maximum: 1000000 })
   @IsOptional()
   @Type(() => Number)

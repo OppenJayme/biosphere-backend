@@ -11,7 +11,10 @@ import {
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CheckSpecimenDuplicatesDto } from './dto/check-specimen-duplicates.dto';
-import { SpecimenDuplicateCheckResult } from './entities/specimen-duplicate.entity';
+import {
+  DuplicateReviewResult,
+  SpecimenDuplicateCheckResult,
+} from './entities/specimen-duplicate.entity';
 import { SpecimenDuplicatesService } from './specimen-duplicates.service';
 
 @ApiTags('specimens')
@@ -39,6 +42,16 @@ export class SpecimenDuplicatesController {
       ),
       duplicateCheckAvailable: true,
     };
+  }
+
+  @Get('possible-duplicates')
+  @ApiOperation({
+    summary:
+      'Active records that match another active record, grouped for curator review (REQ-4.4-21/22). Read-only.',
+  })
+  @ApiOkResponse({ type: DuplicateReviewResult })
+  review(): Promise<DuplicateReviewResult> {
+    return this.service.reviewActive();
   }
 
   @Get(':id/possible-duplicates')

@@ -25,7 +25,7 @@ const specimenDelegate = {
   update: jest.fn(),
 };
 const collectionDelegate = { findUnique: jest.fn() };
-const specimenLotDelegate = { count: jest.fn() };
+const specimenLotDelegate = { count: jest.fn(), groupBy: jest.fn() };
 const storageUnitDelegate = { findMany: jest.fn() };
 const revisionDelegate = {
   createMany: jest.fn(),
@@ -940,6 +940,71 @@ describe('SpecimensService', () => {
       specimenDelegate.count.mockResolvedValue(0);
     });
 
+    it('counts each row against the catalog checklist', async () => {
+      const unit = (overrides: Record<string, unknown> = {}) => ({
+        id: 'd1',
+        label: 'Drawer 1',
+        unit_type: 'DRAWER',
+        archived_at: null,
+        holds_specimens: true,
+        ...overrides,
+      });
+      specimenDelegate.findMany.mockResolvedValue([
+        searchRecord({
+          collection_id: COLLECTION_ID,
+          accession_number: 'USC-BM-2026-0001',
+          common_name: 'Civet',
+          specimen_taxonomy: { family: null, kingdom: 'Animalia' },
+          specimen_provenance: {
+            collector: null,
+            collection_date: new Date('2020-01-01T00:00:00.000Z'),
+            preservation_type: 'Dry',
+            preservation_method: 'Skin mount',
+          },
+          specimen_lot: [
+            { quantity: 1, condition_class: 'GOOD', storage_unit: unit() },
+          ],
+        }),
+        searchRecord({
+          common_name: 'Civet',
+          specimen_taxonomy: null,
+          specimen_provenance: null,
+          // Neither lot counts: no quantity, or a unit that cannot hold specimens.
+          specimen_lot: [
+            { quantity: 0, condition_class: 'GOOD', storage_unit: unit() },
+            {
+              quantity: 2,
+              condition_class: 'GOOD',
+              storage_unit: unit({ holds_specimens: false }),
+            },
+          ],
+        }),
+      ]);
+      specimenDelegate.count.mockResolvedValue(2);
+      storageUnitDelegate.findMany.mockResolvedValue([]);
+
+      const page = await service.search(searchQuery({}));
+
+      expect(page.items[0].catalogProgress).toEqual({
+        passed: 8,
+        total: 8,
+        missing: [],
+      });
+      expect(page.items[1].catalogProgress).toEqual({
+        passed: 1,
+        total: 8,
+        missing: [
+          'Collection is assigned',
+          'Accession number is assigned',
+          'Taxonomic kingdom is recorded',
+          'A valid collection date on or before today is recorded',
+          'Preservation type is recorded',
+          'Preservation method is recorded',
+          'An active lot has positive quantity in a specimen-holding storage location',
+        ],
+      });
+    });
+
     it('returns the table columns for each row', async () => {
       specimenDelegate.findMany.mockResolvedValue([
         searchRecord({
@@ -1083,6 +1148,63 @@ describe('SpecimensService', () => {
           },
         },
       });
+    });
+
+    it('filters by total active quantity within a range above zero', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([
+        { specimen_id: 'a' },
+        { specimen_id: 'b' },
+      ]);
+
+      await service.search(searchQuery({ minQuantity: 2, maxQuantity: 5 }));
+
+      expect(specimenLotDelegate.groupBy).toHaveBeenCalledWith({
+        by: ['specimen_id'],
+        where: { is_active: true },
+        having: { quantity: { _sum: { gte: 2, lte: 5 } } },
+      });
+      expect(whereOfLastSearch().AND).toEqual([{ id: { in: ['a', 'b'] } }]);
+    });
+
+    it('keeps records without lots when the quantity range starts at zero', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([
+        { specimen_id: 'big' },
+      ]);
+
+      await service.search(searchQuery({ maxQuantity: 0 }));
+
+      expect(specimenLotDelegate.groupBy).toHaveBeenCalledWith({
+        by: ['specimen_id'],
+        where: { is_active: true },
+        having: { quantity: { _sum: { gt: 0 } } },
+      });
+      expect(whereOfLastSearch().AND).toEqual([{ id: { notIn: ['big'] } }]);
+    });
+
+    it('keeps the archive scope when filtering archived records by quantity', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([]);
+
+      await service.search(
+        searchQuery({ status: SpecimenStatus.ARCHIVED, minQuantity: 1 }),
+      );
+
+      const and = whereOfLastSearch().AND as Prisma.specimenWhereInput[];
+      expect(and).toHaveLength(2);
+      expect(and[1]).toEqual({ id: { in: [] } });
+    });
+
+    it('refuses a quantity range whose minimum is above its maximum', async () => {
+      await expect(
+        service.search(searchQuery({ minQuantity: 5, maxQuantity: 2 })),
+      ).rejects.toThrow('minQuantity must not be more than maxQuantity.');
+      expect(specimenLotDelegate.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('applies no quantity filter for the default range', async () => {
+      await service.search(searchQuery({ minQuantity: 0 }));
+
+      expect(specimenLotDelegate.groupBy).not.toHaveBeenCalled();
+      expect(whereOfLastSearch().AND).toBeUndefined();
     });
 
     it('can restrict a storage filter to the unit itself', async () => {

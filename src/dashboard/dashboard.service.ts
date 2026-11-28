@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { SpecimenDuplicatesService } from '../specimens/specimen-duplicates.service';
 import {
   ACTIVE_SPECIMEN_WHERE,
   ARCHIVED_SPECIMEN_WHERE,
@@ -88,7 +89,10 @@ function mergeCaseInsensitive(
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly duplicates: SpecimenDuplicatesService,
+  ) {}
 
   async getSummary(now = new Date()): Promise<DashboardSummary> {
     const { year, monthIndex } = museumMonth(now);
@@ -101,7 +105,7 @@ export class DashboardService {
       byStatus,
       archivedSpecimens,
       addedThisMonth,
-      nameCategoryGroups,
+      recordsNeedingDuplicateReview,
       categoryGroups,
       addedPerMonth,
       pendingInquiries,
@@ -121,15 +125,8 @@ export class DashboardService {
       this.prisma.specimen.count({
         where: { created_at: { gte: thisMonthStart } },
       }),
-      this.prisma.specimen.groupBy({
-        by: ['scientific_name', 'specimen_category'],
-        where: {
-          ...ACTIVE_SPECIMEN_WHERE,
-          scientific_name: { not: null },
-          specimen_category: { not: null },
-        },
-        _count: { _all: true },
-      }),
+      // Same rules and number as the duplicate review page (panel, 2026-11-28).
+      this.duplicates.countRecordsNeedingReview(),
       this.prisma.specimen.groupBy({
         by: ['specimen_category'],
         where: ACTIVE_SPECIMEN_WHERE,
@@ -205,7 +202,7 @@ export class DashboardService {
           statusCounts.ARCHIVED,
         byStatus: statusCounts,
         addedThisMonth,
-        possibleDuplicates: this.countPossibleDuplicates(nameCategoryGroups),
+        possibleDuplicates: recordsNeedingDuplicateReview,
         byCategory: mergeCaseInsensitive(
           categoryGroups.map((row) => ({
             value: row.specimen_category,
@@ -239,28 +236,6 @@ export class DashboardService {
   }
 
   /** Records whose case-insensitive (name, category) pair is shared by another record. */
-  private countPossibleDuplicates(
-    groups: {
-      scientific_name: string | null;
-      specimen_category: string | null;
-      _count: { _all: number };
-    }[],
-  ): number {
-    const merged = new Map<string, number>();
-    for (const group of groups) {
-      const name = group.scientific_name?.trim().toLowerCase();
-      const category = group.specimen_category?.trim().toLowerCase();
-      if (!name || !category) continue;
-      const key = `${name}\u0000${category}`;
-      merged.set(key, (merged.get(key) ?? 0) + group._count._all);
-    }
-    let duplicates = 0;
-    for (const count of merged.values()) {
-      if (count > 1) duplicates += count;
-    }
-    return duplicates;
-  }
-
   private async specimenRowMapper(records: SpecimenRowRecord[]) {
     const unitIds = records.flatMap((record) =>
       record.specimen_lot.map((lot) => lot.storage_unit_id),

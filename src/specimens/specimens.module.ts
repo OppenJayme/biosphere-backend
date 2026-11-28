@@ -23,14 +23,17 @@ import { SpecimenAccessionService } from './specimen-accession.service';
 import { SpecimenCatalogingService } from './specimen-cataloging.service';
 import { SpecimenDuplicatesController } from './specimen-duplicates.controller';
 import { SpecimenDuplicatesService } from './specimen-duplicates.service';
+import { SpecimenRecordService } from './specimen-record.service';
 
 @Module({
   imports: [PrismaModule, SpecimenLotsModule],
   controllers: [
     SpecimenDetailsController,
+    // Before SpecimensController, whose GET :id would otherwise claim
+    // GET /specimens/possible-duplicates.
+    SpecimenDuplicatesController,
     SpecimensController,
     SpecimenImportController,
-    SpecimenDuplicatesController,
     SpecimenTaxonomyController,
     SpecimenProvenanceController,
     SpecimenMediaController,
@@ -50,6 +53,7 @@ import { SpecimenDuplicatesService } from './specimen-duplicates.service';
     SpecimenMediaService,
     SpecimenTagsService,
     CollectionsService,
+    SpecimenRecordService,
   ],
   exports: [
     SpecimenDetailsService,

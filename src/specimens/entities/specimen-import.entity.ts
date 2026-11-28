@@ -109,6 +109,13 @@ export class SpecimenImportPreviewRow {
       'Missing catalog requirements never make a row invalid; they tell the curator what is still needed before the record can be Cataloged',
   })
   catalogReadiness!: ImportCatalogReadiness;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'Labels of optional details left blank in the file (e.g. Family, Collector). Informational only; catalog requirements are in catalogReadiness.',
+  })
+  notRecorded!: string[];
 }
 
 export class SpecimenImportPreviewResult {

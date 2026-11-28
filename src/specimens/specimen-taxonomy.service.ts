@@ -132,63 +132,83 @@ export class SpecimenTaxonomyService {
   ): Promise<SpecimenTaxonomy> {
     return runSerializableTransaction(
       this.prisma,
-      async (transaction) => {
-        const specimenRecord = await this.findSpecimenOrThrow(
+      (transaction) =>
+        this.updateInTransaction(
           transaction,
           specimenId,
-        );
-        this.assertEditable(specimenRecord);
-
-        const existing = await transaction.specimen_taxonomy.findUnique({
-          where: { specimen_id: specimenId },
-        });
-        if (!existing) {
-          throw new NotFoundException(
-            `Taxonomy for specimen ${specimenId} not found`,
-          );
-        }
-
-        assertCatalogedValueRetained(
-          specimenRecord.status,
-          dto.kingdom !== undefined,
-          hasCatalogText(dto.kingdom ?? null),
-          'Taxonomic kingdom',
-        );
-
-        const { data, changes } = this.collectUpdate(dto, existing);
-        if (changes.length === 0) {
-          throw new BadRequestException(
-            'At least one taxonomy field must change.',
-          );
-        }
-
-        const updated = await transaction.specimen_taxonomy.update({
-          where: { specimen_id: specimenId },
-          data,
-        });
-
-        await this.touchSpecimen(
-          transaction,
-          specimenId,
+          dto,
           actingCuratorAccountId,
-        );
-        await this.recordRevisions(
-          transaction,
-          specimenId,
-          actingCuratorAccountId,
-          changes,
-        );
-        await this.recordAudit(transaction, {
-          userId: actingCuratorAccountId,
-          specimenId,
-          action: 'UPDATE_SPECIMEN_TAXONOMY',
-          fields: changes.map((change) => change.fieldChanged),
-        });
-
-        return this.toEntity(updated);
-      },
+          {
+            requireChange: true,
+          },
+        ),
       'Specimen changed during the operation. Reload and try again.',
     );
+  }
+
+  /**
+   * Updates the taxonomy inside a caller-owned transaction, as the combined record save
+   * does. Unless `requireChange` is set, a dto that changes nothing is a no-op.
+   */
+  async updateInTransaction(
+    transaction: Prisma.TransactionClient,
+    specimenId: string,
+    dto: UpdateSpecimenTaxonomyDto,
+    actingCuratorAccountId: string,
+    { requireChange = false }: { requireChange?: boolean } = {},
+  ): Promise<SpecimenTaxonomy> {
+    const specimenRecord = await this.findSpecimenOrThrow(
+      transaction,
+      specimenId,
+    );
+    this.assertEditable(specimenRecord);
+
+    const existing = await transaction.specimen_taxonomy.findUnique({
+      where: { specimen_id: specimenId },
+    });
+    if (!existing) {
+      throw new NotFoundException(
+        `Taxonomy for specimen ${specimenId} not found`,
+      );
+    }
+
+    assertCatalogedValueRetained(
+      specimenRecord.status,
+      dto.kingdom !== undefined,
+      hasCatalogText(dto.kingdom ?? null),
+      'Taxonomic kingdom',
+    );
+
+    const { data, changes } = this.collectUpdate(dto, existing);
+    if (changes.length === 0) {
+      // The combined record save calls this for every section, changed or not.
+      if (requireChange)
+        throw new BadRequestException(
+          'At least one taxonomy field must change.',
+        );
+      return this.toEntity(existing);
+    }
+
+    const updated = await transaction.specimen_taxonomy.update({
+      where: { specimen_id: specimenId },
+      data,
+    });
+
+    await this.touchSpecimen(transaction, specimenId, actingCuratorAccountId);
+    await this.recordRevisions(
+      transaction,
+      specimenId,
+      actingCuratorAccountId,
+      changes,
+    );
+    await this.recordAudit(transaction, {
+      userId: actingCuratorAccountId,
+      specimenId,
+      action: 'UPDATE_SPECIMEN_TAXONOMY',
+      fields: changes.map((change) => change.fieldChanged),
+    });
+
+    return this.toEntity(updated);
   }
 
   private createValues(dto: CreateSpecimenTaxonomyDto) {

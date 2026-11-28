@@ -91,6 +91,20 @@ export class SpecimenSearchStorageUnit {
 }
 
 /** Catalog row with the columns the curator specimen table displays. */
+export class SpecimenCatalogProgress {
+  @ApiProperty({ description: 'Catalog requirements the record meets' })
+  passed!: number;
+
+  @ApiProperty({ description: 'Number of catalog requirements' })
+  total!: number;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Labels of the requirements the record does not meet yet',
+  })
+  missing!: string[];
+}
+
 export class SpecimenSearchItem extends Specimen {
   @ApiProperty({ nullable: true, type: String })
   family!: string | null;
@@ -112,6 +126,13 @@ export class SpecimenSearchItem extends Specimen {
     description: 'Distinct storage units holding the active lots',
   })
   storageUnits!: SpecimenSearchStorageUnit[];
+
+  @ApiProperty({
+    type: SpecimenCatalogProgress,
+    description:
+      'Catalog checklist progress, evaluated like GET /specimens/:id/catalog-readiness',
+  })
+  catalogProgress!: SpecimenCatalogProgress;
 }
 
 export class SpecimenPage {
