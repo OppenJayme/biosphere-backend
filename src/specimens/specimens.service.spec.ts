@@ -940,6 +940,71 @@ describe('SpecimensService', () => {
       specimenDelegate.count.mockResolvedValue(0);
     });
 
+    it('counts each row against the catalog checklist', async () => {
+      const unit = (overrides: Record<string, unknown> = {}) => ({
+        id: 'd1',
+        label: 'Drawer 1',
+        unit_type: 'DRAWER',
+        archived_at: null,
+        holds_specimens: true,
+        ...overrides,
+      });
+      specimenDelegate.findMany.mockResolvedValue([
+        searchRecord({
+          collection_id: COLLECTION_ID,
+          accession_number: 'USC-BM-2026-0001',
+          common_name: 'Civet',
+          specimen_taxonomy: { family: null, kingdom: 'Animalia' },
+          specimen_provenance: {
+            collector: null,
+            collection_date: new Date('2020-01-01T00:00:00.000Z'),
+            preservation_type: 'Dry',
+            preservation_method: 'Skin mount',
+          },
+          specimen_lot: [
+            { quantity: 1, condition_class: 'GOOD', storage_unit: unit() },
+          ],
+        }),
+        searchRecord({
+          common_name: 'Civet',
+          specimen_taxonomy: null,
+          specimen_provenance: null,
+          // Neither lot counts: no quantity, or a unit that cannot hold specimens.
+          specimen_lot: [
+            { quantity: 0, condition_class: 'GOOD', storage_unit: unit() },
+            {
+              quantity: 2,
+              condition_class: 'GOOD',
+              storage_unit: unit({ holds_specimens: false }),
+            },
+          ],
+        }),
+      ]);
+      specimenDelegate.count.mockResolvedValue(2);
+      storageUnitDelegate.findMany.mockResolvedValue([]);
+
+      const page = await service.search(searchQuery({}));
+
+      expect(page.items[0].catalogProgress).toEqual({
+        passed: 8,
+        total: 8,
+        missing: [],
+      });
+      expect(page.items[1].catalogProgress).toEqual({
+        passed: 1,
+        total: 8,
+        missing: [
+          'Collection is assigned',
+          'Accession number is assigned',
+          'Taxonomic kingdom is recorded',
+          'A valid collection date on or before today is recorded',
+          'Preservation type is recorded',
+          'Preservation method is recorded',
+          'An active lot has positive quantity in a specimen-holding storage location',
+        ],
+      });
+    });
+
     it('returns the table columns for each row', async () => {
       specimenDelegate.findMany.mockResolvedValue([
         searchRecord({

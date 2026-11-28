@@ -41,6 +41,8 @@ import {
 } from './entities/specimen.entity';
 import {
   assertCatalogedValueRetained,
+  CATALOG_REQUIREMENTS,
+  evaluateCatalogRequirements,
   hasCatalogText,
 } from './catalog-completion.policy';
 import {
@@ -75,14 +77,30 @@ type SpecimenRevisionWithActor = specimen_revision_history & {
 };
 
 const SPECIMEN_SEARCH_INCLUDE = {
-  specimen_taxonomy: { select: { family: true } },
-  specimen_provenance: { select: { collector: true } },
+  // Kingdom and the provenance values feed each row's catalog checklist count.
+  specimen_taxonomy: { select: { family: true, kingdom: true } },
+  specimen_provenance: {
+    select: {
+      collector: true,
+      collection_date: true,
+      preservation_type: true,
+      preservation_method: true,
+    },
+  },
   specimen_lot: {
     where: { is_active: true },
     select: {
       quantity: true,
       condition_class: true,
-      storage_unit: { select: { id: true, label: true, unit_type: true } },
+      storage_unit: {
+        select: {
+          id: true,
+          label: true,
+          unit_type: true,
+          archived_at: true,
+          holds_specimens: true,
+        },
+      },
     },
     orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
   },
@@ -1242,6 +1260,37 @@ export class SpecimensService {
         ...new Set(item.specimen_lot.map((lot) => lot.condition_class)),
       ],
       storageUnits: [...storageUnits.values()],
+      catalogProgress: this.catalogProgress(item),
+    };
+  }
+
+  /**
+   * The catalog checklist for a list row, using the same rules and the same
+   * active-lot test as GET /specimens/:id/catalog-readiness.
+   */
+  private catalogProgress(item: SpecimenSearchRecord) {
+    const results = evaluateCatalogRequirements({
+      collectionId: item.collection_id,
+      accessionNumber: item.accession_number,
+      commonName: item.common_name,
+      kingdom: item.specimen_taxonomy?.kingdom ?? null,
+      collectionDate: item.specimen_provenance?.collection_date ?? null,
+      preservationType: item.specimen_provenance?.preservation_type ?? null,
+      preservationMethod: item.specimen_provenance?.preservation_method ?? null,
+      hasActiveLot: item.specimen_lot.some(
+        (lot) =>
+          lot.quantity > 0 &&
+          lot.storage_unit.archived_at === null &&
+          lot.storage_unit.holds_specimens === true,
+      ),
+    });
+    const missing = CATALOG_REQUIREMENTS.filter(
+      (requirement) => !results[requirement.key],
+    ).map((requirement) => requirement.label);
+    return {
+      passed: CATALOG_REQUIREMENTS.length - missing.length,
+      total: CATALOG_REQUIREMENTS.length,
+      missing,
     };
   }
 

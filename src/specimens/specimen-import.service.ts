@@ -187,6 +187,30 @@ const CANONICAL_FIELDS: Record<string, keyof RowFields> = {
   storagenotes: 'storageNotes',
 };
 
+/**
+ * Optional details a curator may still want to record after import, in form
+ * order. Catalog requirements are reported by catalogReadiness instead, and
+ * invalid values by fieldWarnings, so neither is repeated here.
+ */
+const OPTIONAL_DETAIL_LABELS: [keyof RowFields, string][] = [
+  ['specimenCategory', 'Category'],
+  ['scientificName', 'Scientific name'],
+  ['gender', 'Gender'],
+  ['classificationStatus', 'Classification status'],
+  ['phylum', 'Phylum'],
+  ['taxonClass', 'Class'],
+  ['taxonOrder', 'Order'],
+  ['family', 'Family'],
+  ['genus', 'Genus'],
+  ['species', 'Species'],
+  ['habitat', 'Habitat'],
+  ['ecologicalRole', 'Ecological role'],
+  ['conservationStatus', 'Conservation status'],
+  ['collector', 'Collector'],
+  ['donor', 'Donor'],
+  ['collectionLocation', 'Collection location'],
+];
+
 interface RowFields {
   /** A backup's record ID: links the row to its lots on the Lots sheet. */
   sourceId?: string;
@@ -487,6 +511,11 @@ export class SpecimenImportService {
           accessionNumberWillBeGenerated:
             accessionNumberKey(fields.accessionNumber) === undefined,
           catalogReadiness: this.buildCatalogReadiness(fields, extras),
+          // Blank in the file. A value that was present but invalid is
+          // already in fieldWarnings, so it is not listed twice.
+          notRecorded: OPTIONAL_DETAIL_LABELS.filter(
+            ([key]) => !context.fields[key]?.trim(),
+          ).map(([, label]) => label),
           dto: this.toCreateSpecimenDto(fields),
           extras,
         };
@@ -527,6 +556,7 @@ export class SpecimenImportService {
         lotsSkipped: row.lotsSkipped,
         accessionNumberWillBeGenerated: row.accessionNumberWillBeGenerated,
         catalogReadiness: row.catalogReadiness,
+        notRecorded: row.notRecorded,
       })),
       unmappedColumns,
       lotSheet,
