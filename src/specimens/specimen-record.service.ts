@@ -10,8 +10,13 @@ import {
 } from './dto/save-specimen-record.dto';
 import type { UpdateSpecimenProvenanceDto } from './dto/update-specimen-provenance.dto';
 import type { UpdateSpecimenTaxonomyDto } from './dto/update-specimen-taxonomy.dto';
+import type { UpdateSpecimenDto } from './dto/update-specimen.dto';
 import { Specimen } from './entities/specimen.entity';
 import { SpecimenProvenanceService } from './specimen-provenance.service';
+import {
+  accessionNumberKey,
+  SpecimenAccessionService,
+} from './specimen-accession.service';
 import { SpecimenTaxonomyService } from './specimen-taxonomy.service';
 import { SpecimensService } from './specimens.service';
 
@@ -44,6 +49,7 @@ export class SpecimenRecordService {
     private readonly taxonomy: SpecimenTaxonomyService,
     private readonly provenance: SpecimenProvenanceService,
     private readonly lots: SpecimenLotsService,
+    private readonly accession: SpecimenAccessionService,
   ) {}
 
   create(
@@ -95,11 +101,16 @@ export class SpecimenRecordService {
     return runSerializableTransaction(
       this.prisma,
       async (transaction) => {
-        if (dto.specimen) {
+        const specimen = await this.withAccessionNumber(
+          transaction,
+          id,
+          dto.specimen,
+        );
+        if (specimen) {
           await this.specimens.updateInTransaction(
             transaction,
             id,
-            dto.specimen,
+            specimen,
             actingCuratorAccountId,
           );
         }
@@ -123,6 +134,38 @@ export class SpecimenRecordService {
       },
       CONFLICT_MESSAGE,
     );
+  }
+
+  /**
+   * A draft saved before accession numbers were assigned automatically may
+   * still have none. Left blank on the form, it gets the next number now,
+   * exactly as a new record does; a number the curator typed is used as is.
+   * A record that already has a number keeps it (it can't be cleared).
+   */
+  private async withAccessionNumber(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    specimen: UpdateSpecimenDto | undefined,
+  ): Promise<UpdateSpecimenDto | undefined> {
+    if (accessionNumberKey(specimen?.accessionNumber) !== undefined) {
+      return specimen;
+    }
+    const existing = await transaction.specimen.findUnique({
+      where: { id },
+      select: { accession_number: true, status: true },
+    });
+    // Missing or archived records are refused by updateInTransaction.
+    if (
+      !existing ||
+      existing.status === 'ARCHIVED' ||
+      accessionNumberKey(existing.accession_number) !== undefined
+    ) {
+      return specimen;
+    }
+    return {
+      ...specimen,
+      accessionNumber: await this.accession.allocateNext(transaction),
+    };
   }
 
   /** Adds the first lot when one is given, then catalogs when asked. */

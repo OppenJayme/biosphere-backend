@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service';
 import { SpecimenLotsService } from '../specimen-lots/specimen-lots.service';
+import { SpecimenAccessionService } from './specimen-accession.service';
 import { SpecimenProvenanceService } from './specimen-provenance.service';
 import { SpecimenRecordService } from './specimen-record.service';
 import { SpecimenTaxonomyService } from './specimen-taxonomy.service';
@@ -12,6 +13,7 @@ const SPECIMEN_ID = '33333333-3333-4333-8333-333333333333';
 const UNIT_ID = '44444444-4444-4444-8444-444444444444';
 
 const transaction = {
+  specimen: { findUnique: jest.fn() },
   specimen_taxonomy: { findUnique: jest.fn() },
   specimen_provenance: { findUnique: jest.fn() },
 };
@@ -35,6 +37,7 @@ const provenance = {
   updateInTransaction: jest.fn(),
 };
 const lots = { createInTransaction: jest.fn() };
+const accession = { allocateNext: jest.fn() };
 
 const draft = { id: SPECIMEN_ID, status: 'UNCATALOGED' };
 const cataloged = { id: SPECIMEN_ID, status: 'CATALOGED' };
@@ -50,6 +53,11 @@ describe('SpecimenRecordService', () => {
     specimens.completeCatalogingInTransaction.mockResolvedValue(cataloged);
     transaction.specimen_taxonomy.findUnique.mockResolvedValue(null);
     transaction.specimen_provenance.findUnique.mockResolvedValue(null);
+    transaction.specimen.findUnique.mockResolvedValue({
+      accession_number: 'USC-BM-2026-0001',
+      status: 'UNCATALOGED',
+    });
+    accession.allocateNext.mockResolvedValue('USC-BM-2026-0042');
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -59,6 +67,7 @@ describe('SpecimenRecordService', () => {
         { provide: SpecimenTaxonomyService, useValue: taxonomy },
         { provide: SpecimenProvenanceService, useValue: provenance },
         { provide: SpecimenLotsService, useValue: lots },
+        { provide: SpecimenAccessionService, useValue: accession },
       ],
     }).compile();
     service = module.get(SpecimenRecordService);
@@ -161,6 +170,86 @@ describe('SpecimenRecordService', () => {
   });
 
   describe('update', () => {
+    // A draft saved before numbers were assigned automatically (curator report, 2026-11-28).
+    it('assigns the next accession number to a draft that has none', async () => {
+      transaction.specimen.findUnique.mockResolvedValue({
+        accession_number: null,
+        status: 'UNCATALOGED',
+      });
+
+      await service.update(
+        SPECIMEN_ID,
+        { specimen: { commonName: 'Beetle larva' }, catalog: true },
+        ACCOUNT_ID,
+      );
+
+      expect(accession.allocateNext).toHaveBeenCalledWith(transaction);
+      expect(specimens.updateInTransaction).toHaveBeenCalledWith(
+        transaction,
+        SPECIMEN_ID,
+        { commonName: 'Beetle larva', accessionNumber: 'USC-BM-2026-0042' },
+        ACCOUNT_ID,
+      );
+      // Assigned before cataloging, inside the same transaction.
+      expect(specimens.completeCatalogingInTransaction).toHaveBeenCalled();
+    });
+
+    it('assigns one even when no core field was sent', async () => {
+      transaction.specimen.findUnique.mockResolvedValue({
+        accession_number: '  ',
+        status: 'UNCATALOGED',
+      });
+
+      await service.update(SPECIMEN_ID, {}, ACCOUNT_ID);
+
+      expect(specimens.updateInTransaction).toHaveBeenCalledWith(
+        transaction,
+        SPECIMEN_ID,
+        { accessionNumber: 'USC-BM-2026-0042' },
+        ACCOUNT_ID,
+      );
+    });
+
+    it('keeps a typed number and never replaces an existing one', async () => {
+      await service.update(
+        SPECIMEN_ID,
+        { specimen: { accessionNumber: 'LEGACY-7' } },
+        ACCOUNT_ID,
+      );
+      await service.update(
+        SPECIMEN_ID,
+        { specimen: { commonName: 'Beetle' } },
+        ACCOUNT_ID,
+      );
+
+      expect(accession.allocateNext).not.toHaveBeenCalled();
+      expect(specimens.updateInTransaction).toHaveBeenNthCalledWith(
+        1,
+        transaction,
+        SPECIMEN_ID,
+        { accessionNumber: 'LEGACY-7' },
+        ACCOUNT_ID,
+      );
+      expect(specimens.updateInTransaction).toHaveBeenNthCalledWith(
+        2,
+        transaction,
+        SPECIMEN_ID,
+        { commonName: 'Beetle' },
+        ACCOUNT_ID,
+      );
+    });
+
+    it('does not number an archived record', async () => {
+      transaction.specimen.findUnique.mockResolvedValue({
+        accession_number: null,
+        status: 'ARCHIVED',
+      });
+
+      await service.update(SPECIMEN_ID, { specimen: {} }, ACCOUNT_ID);
+
+      expect(accession.allocateNext).not.toHaveBeenCalled();
+    });
+
     it('updates existing taxonomy and provenance and adds a first lot', async () => {
       transaction.specimen_taxonomy.findUnique.mockResolvedValue({
         specimen_id: SPECIMEN_ID,
