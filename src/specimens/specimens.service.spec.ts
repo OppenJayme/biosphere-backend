@@ -25,7 +25,7 @@ const specimenDelegate = {
   update: jest.fn(),
 };
 const collectionDelegate = { findUnique: jest.fn() };
-const specimenLotDelegate = { count: jest.fn() };
+const specimenLotDelegate = { count: jest.fn(), groupBy: jest.fn() };
 const storageUnitDelegate = { findMany: jest.fn() };
 const revisionDelegate = {
   createMany: jest.fn(),
@@ -1083,6 +1083,63 @@ describe('SpecimensService', () => {
           },
         },
       });
+    });
+
+    it('filters by total active quantity within a range above zero', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([
+        { specimen_id: 'a' },
+        { specimen_id: 'b' },
+      ]);
+
+      await service.search(searchQuery({ minQuantity: 2, maxQuantity: 5 }));
+
+      expect(specimenLotDelegate.groupBy).toHaveBeenCalledWith({
+        by: ['specimen_id'],
+        where: { is_active: true },
+        having: { quantity: { _sum: { gte: 2, lte: 5 } } },
+      });
+      expect(whereOfLastSearch().AND).toEqual([{ id: { in: ['a', 'b'] } }]);
+    });
+
+    it('keeps records without lots when the quantity range starts at zero', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([
+        { specimen_id: 'big' },
+      ]);
+
+      await service.search(searchQuery({ maxQuantity: 0 }));
+
+      expect(specimenLotDelegate.groupBy).toHaveBeenCalledWith({
+        by: ['specimen_id'],
+        where: { is_active: true },
+        having: { quantity: { _sum: { gt: 0 } } },
+      });
+      expect(whereOfLastSearch().AND).toEqual([{ id: { notIn: ['big'] } }]);
+    });
+
+    it('keeps the archive scope when filtering archived records by quantity', async () => {
+      specimenLotDelegate.groupBy.mockResolvedValueOnce([]);
+
+      await service.search(
+        searchQuery({ status: SpecimenStatus.ARCHIVED, minQuantity: 1 }),
+      );
+
+      const and = whereOfLastSearch().AND as Prisma.specimenWhereInput[];
+      expect(and).toHaveLength(2);
+      expect(and[1]).toEqual({ id: { in: [] } });
+    });
+
+    it('refuses a quantity range whose minimum is above its maximum', async () => {
+      await expect(
+        service.search(searchQuery({ minQuantity: 5, maxQuantity: 2 })),
+      ).rejects.toThrow('minQuantity must not be more than maxQuantity.');
+      expect(specimenLotDelegate.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('applies no quantity filter for the default range', async () => {
+      await service.search(searchQuery({ minQuantity: 0 }));
+
+      expect(specimenLotDelegate.groupBy).not.toHaveBeenCalled();
+      expect(whereOfLastSearch().AND).toBeUndefined();
     });
 
     it('can restrict a storage filter to the unit itself', async () => {

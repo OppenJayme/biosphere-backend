@@ -82,7 +82,9 @@ describe('SpecimenRecordService', () => {
       );
 
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-      expect(prismaMock.$transaction.mock.calls[0][1]).toMatchObject({
+      const [transactionCall] = prismaMock.$transaction.mock
+        .calls as unknown as [[unknown, unknown]];
+      expect(transactionCall[1]).toMatchObject({
         isolationLevel: 'Serializable',
       });
       expect(specimens.createUncatalogedRecordFor).toHaveBeenCalledWith(

@@ -917,6 +917,19 @@ export class SpecimensService {
       };
     }
 
+    const quantityScope = await this.buildQuantityScope(query);
+    if (quantityScope) {
+      // AND may already hold the archive scope; append rather than replace.
+      where.AND = [
+        ...(Array.isArray(where.AND)
+          ? where.AND
+          : where.AND
+            ? [where.AND]
+            : []),
+        quantityScope,
+      ];
+    }
+
     if (query.search) {
       const contains = {
         contains: query.search,
@@ -952,6 +965,38 @@ export class SpecimensService {
     }
 
     return where;
+  }
+
+  /**
+   * Filters on the same total the list shows: the sum of active lot
+   * quantities, where a record with no active lot totals 0. Prisma cannot
+   * filter on a related aggregate, so matching specimen ids are found first.
+   */
+  private async buildQuantityScope(
+    query: SearchSpecimensQueryDto,
+  ): Promise<Prisma.specimenWhereInput | undefined> {
+    const min = query.minQuantity ?? 0;
+    const max = query.maxQuantity;
+    if (max !== undefined && min > max) {
+      throw new BadRequestException(
+        'minQuantity must not be more than maxQuantity.',
+      );
+    }
+    if (min === 0 && max === undefined) return undefined;
+
+    const groups = async (sum: Prisma.IntFilter<'specimen_lot'>) => {
+      const rows = await this.prisma.specimen_lot.groupBy({
+        by: ['specimen_id'],
+        where: { is_active: true },
+        having: { quantity: { _sum: sum } },
+      });
+      return rows.map((row) => row.specimen_id);
+    };
+
+    // A range that includes 0 must keep records without lots, so exclude the
+    // ones above the maximum instead of listing the ones inside the range.
+    if (min === 0) return { id: { notIn: await groups({ gt: max }) } };
+    return { id: { in: await groups({ gte: min, lte: max }) } };
   }
 
   private buildCreatedAtFilter(
