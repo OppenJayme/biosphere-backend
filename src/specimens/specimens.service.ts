@@ -276,186 +276,204 @@ export class SpecimensService {
   ): Promise<Specimen> {
     return runSerializableTransaction(
       this.prisma,
-      async (transaction) => {
-        const existing = await transaction.specimen.findUnique({
-          where: { id },
-        });
-        this.assertExists(existing, id);
-        this.assertEditable(existing);
-
-        assertCatalogedValueRetained(
-          existing.status,
-          dto.collectionId !== undefined,
-          dto.collectionId !== null,
-          'Collection',
-        );
-        assertCatalogedValueRetained(
-          existing.status,
-          dto.accessionNumber !== undefined,
-          hasCatalogText(dto.accessionNumber ?? null),
-          'Accession number',
-        );
-        assertCatalogedValueRetained(
-          existing.status,
-          dto.commonName !== undefined,
-          hasCatalogText(dto.commonName ?? null),
-          'Common name',
-        );
-
-        // Once assigned, the number stays with the record through
-        // cataloging, movement, archiving, and restoration. It may be
-        // corrected, but never cleared.
-        if (
-          dto.accessionNumber !== undefined &&
-          !hasCatalogText(dto.accessionNumber ?? null) &&
-          hasCatalogText(existing.accession_number)
-        ) {
-          throw new BadRequestException(
-            'An assigned accession number cannot be cleared. Correct it instead.',
-          );
-        }
-
-        if (dto.collectionId) {
-          await this.assertCollectionExists(transaction, dto.collectionId);
-        }
-        if (dto.accessionNumber !== undefined) {
-          await this.accession.assertAvailable(
-            transaction,
-            dto.accessionNumber,
-            id,
-          );
-        }
-
-        const data: Prisma.specimenUncheckedUpdateInput = {};
-        const changes: RevisionChange[] = [];
-
-        if (
-          dto.collectionId !== undefined &&
-          dto.collectionId !== existing.collection_id
-        ) {
-          data.collection_id = dto.collectionId;
-          changes.push({
-            fieldChanged: 'collection_id',
-            oldValue: existing.collection_id,
-            newValue: dto.collectionId,
-          });
-        }
-
-        if (
-          dto.accessionNumber !== undefined &&
-          dto.accessionNumber !== existing.accession_number
-        ) {
-          data.accession_number = dto.accessionNumber;
-          changes.push({
-            fieldChanged: 'accession_number',
-            oldValue: existing.accession_number,
-            newValue: dto.accessionNumber,
-          });
-        }
-
-        if (
-          dto.specimenCategory !== undefined &&
-          dto.specimenCategory !== existing.specimen_category
-        ) {
-          data.specimen_category = dto.specimenCategory;
-          changes.push({
-            fieldChanged: 'specimen_category',
-            oldValue: existing.specimen_category,
-            newValue: dto.specimenCategory,
-          });
-        }
-
-        if (
-          dto.scientificName !== undefined &&
-          dto.scientificName !== existing.scientific_name
-        ) {
-          data.scientific_name = dto.scientificName;
-          changes.push({
-            fieldChanged: 'scientific_name',
-            oldValue: existing.scientific_name,
-            newValue: dto.scientificName,
-          });
-        }
-
-        if (
-          dto.commonName !== undefined &&
-          dto.commonName !== existing.common_name
-        ) {
-          data.common_name = dto.commonName;
-          changes.push({
-            fieldChanged: 'common_name',
-            oldValue: existing.common_name,
-            newValue: dto.commonName,
-          });
-        }
-
-        if (dto.gender !== undefined && dto.gender !== existing.gender) {
-          data.gender = dto.gender;
-          changes.push({
-            fieldChanged: 'gender',
-            oldValue: existing.gender,
-            newValue: dto.gender,
-          });
-        }
-
-        if (
-          dto.classificationStatus !== undefined &&
-          dto.classificationStatus !== existing.classification_status
-        ) {
-          data.classification_status = dto.classificationStatus;
-          changes.push({
-            fieldChanged: 'classification_status',
-            oldValue: existing.classification_status,
-            newValue: dto.classificationStatus,
-          });
-        }
-
-        if (dto.remarks !== undefined && dto.remarks !== existing.remarks) {
-          data.remarks = dto.remarks;
-          changes.push({
-            fieldChanged: 'remarks',
-            oldValue: existing.remarks,
-            newValue: dto.remarks,
-          });
-        }
-
-        if (changes.length === 0) {
-          throw new BadRequestException(
-            'At least one specimen core field must change.',
-          );
-        }
-
-        let updated: specimen;
-        try {
-          updated = await transaction.specimen.update({
-            where: { id },
-            data: {
-              ...data,
-              updated_by: actingCuratorAccountId,
-              updated_at: new Date(),
-            },
-          });
-        } catch (error) {
-          throw this.toAccessionConflict(error, dto.accessionNumber);
-        }
-
-        await this.recordRevisions(
-          transaction,
-          id,
-          actingCuratorAccountId,
-          changes,
-        );
-        await this.recordAudit(transaction, {
-          userId: actingCuratorAccountId,
-          specimenId: id,
-          action: 'UPDATE_SPECIMEN',
-          details: { fields: changes.map((change) => change.fieldChanged) },
-        });
-
-        return this.toEntity(updated);
-      },
+      (transaction) =>
+        this.updateInTransaction(transaction, id, dto, actingCuratorAccountId, {
+          requireChange: true,
+        }),
       'Specimen changed during the operation. Reload and try again.',
     );
+  }
+
+  /**
+   * Updates the specimen core record inside a caller-owned transaction, as the combined record save
+   * does. Unless `requireChange` is set, a dto that changes nothing is a no-op.
+   */
+  async updateInTransaction(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    dto: UpdateSpecimenDto,
+    actingCuratorAccountId: string,
+    { requireChange = false }: { requireChange?: boolean } = {},
+  ): Promise<Specimen> {
+    const existing = await transaction.specimen.findUnique({
+      where: { id },
+    });
+    this.assertExists(existing, id);
+    this.assertEditable(existing);
+
+    assertCatalogedValueRetained(
+      existing.status,
+      dto.collectionId !== undefined,
+      dto.collectionId !== null,
+      'Collection',
+    );
+    assertCatalogedValueRetained(
+      existing.status,
+      dto.accessionNumber !== undefined,
+      hasCatalogText(dto.accessionNumber ?? null),
+      'Accession number',
+    );
+    assertCatalogedValueRetained(
+      existing.status,
+      dto.commonName !== undefined,
+      hasCatalogText(dto.commonName ?? null),
+      'Common name',
+    );
+
+    // Once assigned, the number stays with the record through
+    // cataloging, movement, archiving, and restoration. It may be
+    // corrected, but never cleared.
+    if (
+      dto.accessionNumber !== undefined &&
+      !hasCatalogText(dto.accessionNumber ?? null) &&
+      hasCatalogText(existing.accession_number)
+    ) {
+      throw new BadRequestException(
+        'An assigned accession number cannot be cleared. Correct it instead.',
+      );
+    }
+
+    if (dto.collectionId) {
+      await this.assertCollectionExists(transaction, dto.collectionId);
+    }
+    if (dto.accessionNumber !== undefined) {
+      await this.accession.assertAvailable(
+        transaction,
+        dto.accessionNumber,
+        id,
+      );
+    }
+
+    const data: Prisma.specimenUncheckedUpdateInput = {};
+    const changes: RevisionChange[] = [];
+
+    if (
+      dto.collectionId !== undefined &&
+      dto.collectionId !== existing.collection_id
+    ) {
+      data.collection_id = dto.collectionId;
+      changes.push({
+        fieldChanged: 'collection_id',
+        oldValue: existing.collection_id,
+        newValue: dto.collectionId,
+      });
+    }
+
+    if (
+      dto.accessionNumber !== undefined &&
+      dto.accessionNumber !== existing.accession_number
+    ) {
+      data.accession_number = dto.accessionNumber;
+      changes.push({
+        fieldChanged: 'accession_number',
+        oldValue: existing.accession_number,
+        newValue: dto.accessionNumber,
+      });
+    }
+
+    if (
+      dto.specimenCategory !== undefined &&
+      dto.specimenCategory !== existing.specimen_category
+    ) {
+      data.specimen_category = dto.specimenCategory;
+      changes.push({
+        fieldChanged: 'specimen_category',
+        oldValue: existing.specimen_category,
+        newValue: dto.specimenCategory,
+      });
+    }
+
+    if (
+      dto.scientificName !== undefined &&
+      dto.scientificName !== existing.scientific_name
+    ) {
+      data.scientific_name = dto.scientificName;
+      changes.push({
+        fieldChanged: 'scientific_name',
+        oldValue: existing.scientific_name,
+        newValue: dto.scientificName,
+      });
+    }
+
+    if (
+      dto.commonName !== undefined &&
+      dto.commonName !== existing.common_name
+    ) {
+      data.common_name = dto.commonName;
+      changes.push({
+        fieldChanged: 'common_name',
+        oldValue: existing.common_name,
+        newValue: dto.commonName,
+      });
+    }
+
+    if (dto.gender !== undefined && dto.gender !== existing.gender) {
+      data.gender = dto.gender;
+      changes.push({
+        fieldChanged: 'gender',
+        oldValue: existing.gender,
+        newValue: dto.gender,
+      });
+    }
+
+    if (
+      dto.classificationStatus !== undefined &&
+      dto.classificationStatus !== existing.classification_status
+    ) {
+      data.classification_status = dto.classificationStatus;
+      changes.push({
+        fieldChanged: 'classification_status',
+        oldValue: existing.classification_status,
+        newValue: dto.classificationStatus,
+      });
+    }
+
+    if (dto.remarks !== undefined && dto.remarks !== existing.remarks) {
+      data.remarks = dto.remarks;
+      changes.push({
+        fieldChanged: 'remarks',
+        oldValue: existing.remarks,
+        newValue: dto.remarks,
+      });
+    }
+
+    if (changes.length === 0) {
+      // The combined record save calls this for every section, changed or not.
+      if (requireChange)
+        throw new BadRequestException(
+          'At least one specimen core field must change.',
+        );
+      return this.toEntity(existing);
+    }
+
+    let updated: specimen;
+    try {
+      updated = await transaction.specimen.update({
+        where: { id },
+        data: {
+          ...data,
+          updated_by: actingCuratorAccountId,
+          updated_at: new Date(),
+        },
+      });
+    } catch (error) {
+      throw this.toAccessionConflict(error, dto.accessionNumber);
+    }
+
+    await this.recordRevisions(
+      transaction,
+      id,
+      actingCuratorAccountId,
+      changes,
+    );
+    await this.recordAudit(transaction, {
+      userId: actingCuratorAccountId,
+      specimenId: id,
+      action: 'UPDATE_SPECIMEN',
+      details: { fields: changes.map((change) => change.fieldChanged) },
+    });
+
+    return this.toEntity(updated);
   }
 
   /** Promotes only a server-validated record; clients cannot set status. */
@@ -465,66 +483,78 @@ export class SpecimensService {
   ): Promise<Specimen> {
     return runSerializableTransaction(
       this.prisma,
-      async (transaction) => {
-        const existing = await transaction.specimen.findUnique({
-          where: { id },
-        });
-        this.assertExists(existing, id);
-
-        if (
-          this.catalogingService.isArchived(
-            existing.status,
-            existing.archived_at,
-          )
-        ) {
-          throw new BadRequestException(
-            'Archived specimens cannot complete cataloging.',
-          );
-        }
-        if (existing.status === 'CATALOGED') {
-          return this.toEntity(existing);
-        }
-
-        const readiness = await this.catalogingService.getReadinessWith(
+      (transaction) =>
+        this.completeCatalogingInTransaction(
           transaction,
           id,
-        );
-        if (!readiness.canComplete) {
-          throw new BadRequestException({
-            message:
-              'This specimen cannot be Cataloged until every required item is complete.',
-            missingRequirements: readiness.missingRequirements,
-          });
-        }
-
-        const changedAt = new Date();
-        const updated = await transaction.specimen.update({
-          where: { id },
-          data: {
-            status: 'CATALOGED',
-            updated_by: actingCuratorAccountId,
-            updated_at: changedAt,
-          },
-        });
-
-        await this.recordRevisions(transaction, id, actingCuratorAccountId, [
-          {
-            fieldChanged: 'status',
-            oldValue: existing.status,
-            newValue: 'CATALOGED',
-          },
-        ]);
-        await this.recordAudit(transaction, {
-          userId: actingCuratorAccountId,
-          specimenId: id,
-          action: 'COMPLETE_SPECIMEN_CATALOGING',
-          details: { previousStatus: existing.status },
-        });
-
-        return this.toEntity(updated);
-      },
+          actingCuratorAccountId,
+        ),
       'Specimen changed during the operation. Reload and try again.',
     );
+  }
+
+  /**
+   * Catalogs inside a caller-owned transaction, so a combined record save can write its
+   * sections and catalog them atomically. The readiness rules are re-checked here.
+   */
+  async completeCatalogingInTransaction(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    actingCuratorAccountId: string,
+  ): Promise<Specimen> {
+    const existing = await transaction.specimen.findUnique({
+      where: { id },
+    });
+    this.assertExists(existing, id);
+
+    if (
+      this.catalogingService.isArchived(existing.status, existing.archived_at)
+    ) {
+      throw new BadRequestException(
+        'Archived specimens cannot complete cataloging.',
+      );
+    }
+    if (existing.status === 'CATALOGED') {
+      return this.toEntity(existing);
+    }
+
+    const readiness = await this.catalogingService.getReadinessWith(
+      transaction,
+      id,
+    );
+    if (!readiness.canComplete) {
+      throw new BadRequestException({
+        message:
+          'This specimen cannot be Cataloged until every required item is complete.',
+        missingRequirements: readiness.missingRequirements,
+      });
+    }
+
+    const changedAt = new Date();
+    const updated = await transaction.specimen.update({
+      where: { id },
+      data: {
+        status: 'CATALOGED',
+        updated_by: actingCuratorAccountId,
+        updated_at: changedAt,
+      },
+    });
+
+    await this.recordRevisions(transaction, id, actingCuratorAccountId, [
+      {
+        fieldChanged: 'status',
+        oldValue: existing.status,
+        newValue: 'CATALOGED',
+      },
+    ]);
+    await this.recordAudit(transaction, {
+      userId: actingCuratorAccountId,
+      specimenId: id,
+      action: 'COMPLETE_SPECIMEN_CATALOGING',
+      details: { previousStatus: existing.status },
+    });
+
+    return this.toEntity(updated);
   }
 
   /** Explicitly reopens a Cataloged record before required data is removed. */
