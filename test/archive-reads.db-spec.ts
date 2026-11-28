@@ -9,6 +9,7 @@ import { SpecimenAccessionService } from '../src/specimens/specimen-accession.se
 import { SearchSpecimensQueryDto } from '../src/specimens/dto/search-specimens-query.dto';
 import { SpecimenStatus } from '../src/specimens/entities/specimen.entity';
 import { DashboardService } from '../src/dashboard/dashboard.service';
+import { SpecimenDuplicatesService } from '../src/specimens/specimen-duplicates.service';
 import { ReportBuilderService } from '../src/reports/report-builder.service';
 import { GenerateReportDto } from '../src/reports/dto/generate-report.dto';
 import { ReportFormat, ReportType } from '../src/reports/report-types';
@@ -93,9 +94,10 @@ describe('Archive read consistency on owned PostgreSQL', () => {
   });
 
   it('dashboard active breakdowns and queue exclude archives while historical totals remain', async () => {
-    const result = await new DashboardService(prisma).getSummary(
-      new Date('2026-11-04T00:00:00Z'),
-    );
+    const result = await new DashboardService(
+      prisma,
+      new SpecimenDuplicatesService(prisma),
+    ).getSummary(new Date('2026-11-04T00:00:00Z'));
     expect({
       categories: result.specimens.byCategory,
       queue: result.catalogingQueue.map((item) => item.id),
@@ -240,7 +242,10 @@ describe('Archive read consistency on owned PostgreSQL', () => {
         ('${cataloged}','11111111-1111-4111-8111-111111111111','private-fixture','PUBLISHED');
     `);
     try {
-      const result = await new DashboardService(prisma).getSummary();
+      const result = await new DashboardService(
+        prisma,
+        new SpecimenDuplicatesService(prisma),
+      ).getSummary();
       expect(result.exhibits).toMatchObject({
         total: 4,
         live: 1,

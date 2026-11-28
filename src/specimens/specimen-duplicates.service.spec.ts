@@ -439,4 +439,177 @@ describe('SpecimenDuplicatesService', () => {
       });
     });
   });
+
+  describe('reviewActive (duplicate review page and dashboard count)', () => {
+    const id = (n: number) =>
+      `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const reviewRecord = (
+      n: number,
+      overrides: Record<string, unknown> = {},
+    ) => ({
+      ...existingRecord({ id: id(n), accession_number: `USC-BM-2026-000${n}` }),
+      specimen_category: 'Bird',
+      updated_at: new Date('2026-11-01T00:00:00.000Z'),
+      collection: { collection_name: 'Birds' },
+      _count: { specimen_lot: 0 },
+      ...overrides,
+    });
+    const provenance = (values: Record<string, unknown>) => ({
+      collector: null,
+      donor: null,
+      collection_location: null,
+      collection_date: null,
+      ...values,
+    });
+
+    it('reads active records only and lists nothing when nothing matches', async () => {
+      specimenDelegate.findMany.mockResolvedValue([
+        reviewRecord(1),
+        reviewRecord(2, { scientific_name: 'Corvus', common_name: 'Crow' }),
+      ]);
+
+      await expect(service.reviewActive()).resolves.toEqual({
+        recordCount: 0,
+        groupCount: 0,
+        groups: [],
+      });
+      expect(specimenDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: { not: 'ARCHIVED' }, archived_at: null },
+        }),
+      );
+    });
+
+    it('groups linked matches and counts distinct records, not pairs', async () => {
+      // 1~2 and 2~3 by name; 3 pairs in all once 1~3 also matches.
+      specimenDelegate.findMany.mockResolvedValue([
+        reviewRecord(1),
+        reviewRecord(2),
+        reviewRecord(3),
+        reviewRecord(4, { scientific_name: 'Corvus', common_name: 'Crow' }),
+      ]);
+
+      const review = await service.reviewActive();
+
+      expect(review.groupCount).toBe(1);
+      expect(review.groups[0].matches).toHaveLength(3);
+      expect(review.recordCount).toBe(3);
+      expect(review.groups[0].records.map((r) => r.specimenId)).toEqual([
+        id(1),
+        id(2),
+        id(3),
+      ]);
+      // The dashboard shows exactly the review page number.
+      await expect(service.countRecordsNeedingReview()).resolves.toBe(3);
+    });
+
+    it('explains each match with the reasons the live check gives', async () => {
+      specimenDelegate.findMany.mockResolvedValue([
+        reviewRecord(1, {
+          specimen_provenance: provenance({
+            collection_location: 'Cebu',
+            collection_date: new Date('2020-01-01T00:00:00.000Z'),
+          }),
+        }),
+        reviewRecord(2, {
+          specimen_provenance: provenance({
+            collection_location: 'cebu ',
+            collection_date: new Date('2021-06-01T00:00:00.000Z'),
+          }),
+          _count: { specimen_lot: 2 },
+        }),
+      ]);
+
+      const [group] = (await service.reviewActive()).groups;
+
+      expect(group.matches[0]).toEqual({
+        firstSpecimenId: id(1),
+        secondSpecimenId: id(2),
+        confidence: DuplicateConfidence.HIGH,
+        matchedFields: [
+          DuplicateMatchField.SCIENTIFIC_NAME,
+          DuplicateMatchField.COMMON_NAME,
+          DuplicateMatchField.COLLECTION_LOCATION,
+        ],
+        differingFields: [DuplicateMatchField.COLLECTION_DATE],
+        message: expect.stringContaining('Differs in collection date'),
+      });
+      expect(group.records[1]).toMatchObject({
+        collectionLocation: 'cebu ',
+        collectionDate: '2021-06-01',
+        collectionName: 'Birds',
+        // Shown so the page can explain why Archive is not offered.
+        activeLotCount: 2,
+      });
+    });
+
+    it('drops a pair once accurate provenance shows different collectors', async () => {
+      specimenDelegate.findMany.mockResolvedValue([
+        reviewRecord(1, {
+          specimen_provenance: provenance({ collector: 'A. Cruz' }),
+        }),
+        reviewRecord(2, {
+          specimen_provenance: provenance({ collector: 'M. Reyes' }),
+        }),
+      ]);
+
+      await expect(service.reviewActive()).resolves.toMatchObject({
+        recordCount: 0,
+        groups: [],
+      });
+    });
+
+    it('keeps an unresolved pair when provenance is added but still matches or is one-sided', async () => {
+      specimenDelegate.findMany.mockResolvedValue([
+        // Only one side has a collector: nothing distinguishes them yet.
+        reviewRecord(1, {
+          specimen_provenance: provenance({ collector: 'A. Cruz' }),
+        }),
+        reviewRecord(2),
+        // Both say the same donor: still the same-looking specimen.
+        reviewRecord(5, {
+          scientific_name: 'Corvus',
+          common_name: 'Crow',
+          specimen_provenance: provenance({ donor: 'J. Lim' }),
+        }),
+        reviewRecord(6, {
+          scientific_name: 'Corvus',
+          common_name: 'Crow',
+          specimen_provenance: provenance({ donor: 'j. lim' }),
+        }),
+      ]);
+
+      const review = await service.reviewActive();
+
+      expect(review.groupCount).toBe(2);
+      expect(review.recordCount).toBe(4);
+      // The donor match is high confidence and listed first.
+      expect(review.groups[0].matches[0].confidence).toBe(
+        DuplicateConfidence.HIGH,
+      );
+      expect(review.groups[1].matches[0].confidence).toBe(
+        DuplicateConfidence.MEDIUM,
+      );
+    });
+
+    it('still reports a shared accession number whatever else differs', async () => {
+      specimenDelegate.findMany.mockResolvedValue([
+        reviewRecord(1, {
+          accession_number: 'X-1',
+          specimen_provenance: provenance({ collector: 'A' }),
+        }),
+        reviewRecord(2, {
+          accession_number: 'x-1',
+          scientific_name: 'Corvus',
+          common_name: 'Crow',
+          specimen_provenance: provenance({ collector: 'B' }),
+        }),
+      ]);
+
+      const [group] = (await service.reviewActive()).groups;
+      expect(group.matches[0].matchedFields).toContain(
+        DuplicateMatchField.ACCESSION_NUMBER,
+      );
+    });
+  });
 });

@@ -264,6 +264,22 @@ describe('SpecimenTaxonomyService', () => {
     expect(taxonomyDelegate.update).not.toHaveBeenCalled();
   });
 
+  it('treats an unchanged section as a no-op inside a combined record save', async () => {
+    taxonomyDelegate.findUnique.mockResolvedValue(taxonomyRecord());
+
+    const result = await service.updateInTransaction(
+      prismaMock as never,
+      SPECIMEN_ID,
+      { kingdom: 'Animalia' },
+      ACCOUNT_ID,
+    );
+
+    expect(result.kingdom).toBe('Animalia');
+    expect(taxonomyDelegate.update).not.toHaveBeenCalled();
+    expect(revisionDelegate.createMany).not.toHaveBeenCalled();
+    expect(auditDelegate.create).not.toHaveBeenCalled();
+  });
+
   it('requires reopening before kingdom is cleared from a Cataloged record', async () => {
     specimenDelegate.findUnique.mockResolvedValue(
       specimenRecord({ status: 'CATALOGED' }),

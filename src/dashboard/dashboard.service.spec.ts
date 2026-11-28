@@ -1,4 +1,5 @@
 import { DashboardService } from './dashboard.service';
+import { SpecimenDuplicatesService } from '../specimens/specimen-duplicates.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 // 2026-09-30T17:00Z is already October 1 in Manila.
@@ -122,10 +123,15 @@ function prismaMock() {
 describe('DashboardService', () => {
   let prisma: ReturnType<typeof prismaMock>;
   let service: DashboardService;
+  const duplicates = { countRecordsNeedingReview: jest.fn() };
 
   beforeEach(() => {
     prisma = prismaMock();
-    service = new DashboardService(prisma as unknown as PrismaService);
+    duplicates.countRecordsNeedingReview.mockReset().mockResolvedValue(4);
+    service = new DashboardService(
+      prisma as unknown as PrismaService,
+      duplicates as unknown as SpecimenDuplicatesService,
+    );
   });
 
   it('totals specimens by status and counts this museum month', async () => {
@@ -164,10 +170,11 @@ describe('DashboardService', () => {
     });
   });
 
-  it('merges case variants for duplicates and categories', async () => {
+  it('shows the duplicate review page count and merges category case variants', async () => {
     const summary = await service.getSummary(NOW);
 
-    // "Papilio polytes / Insect" twice (case variants) + "Troides" twice.
+    // The same rules and number as GET /specimens/possible-duplicates.
+    expect(duplicates.countRecordsNeedingReview).toHaveBeenCalledTimes(1);
     expect(summary.specimens.possibleDuplicates).toBe(4);
     expect(summary.specimens.byCategory).toEqual([
       { category: 'Insect', count: 5 },

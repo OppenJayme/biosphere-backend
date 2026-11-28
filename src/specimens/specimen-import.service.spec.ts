@@ -943,6 +943,34 @@ describe('SpecimenImportService', () => {
       expect(result.catalogReadyRows).toBe(1);
     });
 
+    it('lists optional details left blank, apart from catalog requirements', async () => {
+      const result = await service.previewImport(
+        csvFile(
+          'commonName,scientificName,Kingdom,Family,Collector,Donor\nCivet,Paradoxurus hermaphroditus,Animalia,Viverridae,  ,J. Cruz\n',
+        ),
+        CURATOR_ID,
+      );
+
+      expect(result.rows[0].notRecorded).toEqual([
+        'Category',
+        'Gender',
+        'Classification status',
+        'Phylum',
+        'Class',
+        'Order',
+        'Genus',
+        'Species',
+        'Habitat',
+        'Ecological role',
+        'Conservation status',
+        'Collector',
+        'Collection location',
+      ]);
+      // Catalog requirements are reported once, by catalogReadiness.
+      expect(result.rows[0].notRecorded).not.toContain('Kingdom');
+      expect(result.rows[0].notRecorded).not.toContain('Common name');
+    });
+
     it('lists the missing requirements of an incomplete row without invalidating it', async () => {
       const result = await service.previewImport(
         csvFile('commonName,Kingdom\nCivet,Animalia\n'),

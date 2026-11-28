@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -22,6 +23,10 @@ import { CheckAccessionNumberQueryDto } from './dto/check-accession-number.dto';
 import { CreateSpecimenDto } from './dto/create-specimen.dto';
 import { ListSpecimenRevisionsQueryDto } from './dto/list-specimen-revisions-query.dto';
 import { ReopenCatalogingDto } from './dto/reopen-cataloging.dto';
+import {
+  CreateSpecimenRecordDto,
+  UpdateSpecimenRecordDto,
+} from './dto/save-specimen-record.dto';
 import { SearchSpecimensQueryDto } from './dto/search-specimens-query.dto';
 import { SetPublicDisplayDto } from './dto/set-public-display.dto';
 import { UpdateSpecimenDto } from './dto/update-specimen.dto';
@@ -34,6 +39,7 @@ import { Specimen, SpecimenPage } from './entities/specimen.entity';
 import { SpecimenAccessionService } from './specimen-accession.service';
 import { SpecimenCatalogingService } from './specimen-cataloging.service';
 import { SpecimenDuplicatesService } from './specimen-duplicates.service';
+import { SpecimenRecordService } from './specimen-record.service';
 import { SpecimensService } from './specimens.service';
 
 @ApiTags('specimens')
@@ -45,7 +51,44 @@ export class SpecimensController {
     private readonly duplicates: SpecimenDuplicatesService,
     private readonly catalogingService: SpecimenCatalogingService,
     private readonly accession: SpecimenAccessionService,
+    private readonly records: SpecimenRecordService,
   ) {}
+
+  @Post('record')
+  @ApiOperation({
+    summary:
+      'Create a specimen with its taxonomy, provenance and first lot in one transaction, optionally cataloging it',
+  })
+  @ApiCreatedResponse({ type: SpecimenCreateResult })
+  @ApiConflictResponse({
+    description: 'ACCESSION_NUMBER_TAKEN: the accession number is in use',
+  })
+  async createRecord(
+    @Body() dto: CreateSpecimenRecordDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<SpecimenCreateResult> {
+    const specimen = await this.records.create(dto, user.accountId);
+    // As in create(): checked after the commit, never blocking the save.
+    const duplicateCheck = await this.duplicates.findAfterCreate(
+      specimen,
+      specimen.id,
+    );
+    return { ...specimen, ...duplicateCheck };
+  }
+
+  @Put(':id/record')
+  @ApiOperation({
+    summary:
+      "Save a specimen's details, taxonomy, provenance and a new first lot in one transaction, optionally cataloging it",
+  })
+  @ApiOkResponse({ type: Specimen })
+  saveRecord(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSpecimenRecordDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<Specimen> {
+    return this.records.update(id, dto, user.accountId);
+  }
 
   @Post()
   @ApiOperation({
