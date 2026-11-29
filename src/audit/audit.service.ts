@@ -105,6 +105,14 @@ export class AuditService {
           : undefined,
     };
 
+    if (query.excludeModule) {
+      where.NOT = {
+        module: {
+          equals: query.excludeModule,
+          mode: Prisma.QueryMode.insensitive,
+        },
+      };
+    }
     if (query.search) where.OR = this.buildSearch(query.search);
     return where;
   }

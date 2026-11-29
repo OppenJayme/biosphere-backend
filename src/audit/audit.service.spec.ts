@@ -139,6 +139,26 @@ describe('AuditService', () => {
     );
   });
 
+  it('leaves out one module when asked, alongside other filters', async () => {
+    await service.findAll({
+      excludeModule: 'auth',
+      result: AuditResult.SUCCESS,
+      page: 1,
+      limit: 20,
+    });
+
+    const call = auditDelegate.findMany.mock.calls[0][0] as {
+      where: Prisma.audit_logWhereInput;
+    };
+    expect(call.where).toMatchObject({
+      status: 'SUCCESS',
+      NOT: {
+        module: { equals: 'auth', mode: Prisma.QueryMode.insensitive },
+      },
+    });
+    expect(auditDelegate.count).toHaveBeenCalledWith({ where: call.where });
+  });
+
   it('searches supported text fields, actor names, and exact UUIDs', async () => {
     await service.findAll({ search: RECORD_ID, page: 1, limit: 20 });
 
