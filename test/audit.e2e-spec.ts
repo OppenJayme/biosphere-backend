@@ -281,6 +281,27 @@ describe('Audit logs (e2e)', () => {
     );
   });
 
+  // The curator Audit Log opens without sign-ins (curator feedback, 2026-11-29).
+  it('accepts excludeModule and leaves that module out', async () => {
+    await request(app.getHttpServer())
+      .get('/audit-logs?excludeModule=auth')
+      .set('Authorization', `Bearer ${curatorToken}`)
+      .expect(200);
+
+    expect(auditFindMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          NOT: { module: { equals: 'auth', mode: 'insensitive' } },
+        }) as unknown,
+      }),
+    );
+
+    await request(app.getHttpServer())
+      .get(`/audit-logs?excludeModule=${'x'.repeat(101)}`)
+      .set('Authorization', `Bearer ${curatorToken}`)
+      .expect(400);
+  });
+
   it('retrieves detailed entries and preserves nullable system actors', async () => {
     await request(app.getHttpServer())
       .get(`/audit-logs/${logId}`)
