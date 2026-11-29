@@ -383,7 +383,7 @@ function moduleOf(path: string) {
 }
 
 // ---------------------------------------------------------------------------
-describe('Route access matrix (all 140 routes)', () => {
+describe('Route access matrix (all 143 routes)', () => {
   it('rejects missing and invalid JWTs on every protected route (REQ-4.1-06)', async () => {
     for (const r of ROUTES.filter((x) => x.access !== 'PUBLIC')) {
       const path = concrete(r.path);
@@ -684,9 +684,47 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
   });
 
   it('lets a curator invite a curator and lists account state (REQ-4.1-07)', async () => {
-    let res = await api('POST', '/user-accounts/invitations', {
+    // A curator's invitation waits for the Developer's approval; nothing is
+    // created or emailed until then.
+    let res = await api('POST', '/account-invitations', {
       token: tokens.curatorA,
-      body: { email: 'New.Curator@Example.test', fullName: 'Invited Curator' },
+      body: {
+        email: 'New.Curator@Example.test',
+        fullName: 'Invited Curator',
+        role: 'CURATOR',
+      },
+    });
+    const requestId = res.body?.id as string | undefined;
+    const beforeApproval = await one(
+      `SELECT 1 FROM auth.users WHERE email='new.curator@example.test'`,
+    );
+    record({
+      id: 'ACCT-INVITE-REQUEST',
+      module: 'account-invitations',
+      srs: ['REQ-4.1-07', 'REQ-4.1-11'],
+      method: 'POST',
+      path: '/account-invitations',
+      kind: 'happy',
+      res,
+      expect: 201,
+      check: res.body?.status === 'PENDING' && !beforeApproval,
+      note: 'Panel recommendation 2026-11-29: invitations need the other role to approve',
+    });
+    res = await api('POST', `/account-invitations/${requestId}/approve`, {
+      token: tokens.curatorA,
+    });
+    record({
+      id: 'ACCT-INVITE-SELF-APPROVE',
+      module: 'account-invitations',
+      srs: ['REQ-4.1-11'],
+      method: 'POST',
+      path: '/account-invitations/:id/approve',
+      kind: 'wrong-role',
+      res,
+      expect: 403,
+    });
+    res = await api('POST', `/account-invitations/${requestId}/approve`, {
+      token: tokens.developer,
     });
     const row = await one(
       `SELECT ua.status, u.raw_app_meta_data m FROM user_account ua JOIN auth.users u ON u.id = ua.auth_user_id WHERE u.email='new.curator@example.test'`,
@@ -696,40 +734,44 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
     );
     record({
       id: 'ACCT-INVITE',
-      module: 'user-accounts',
+      module: 'account-invitations',
       srs: ['REQ-4.1-02', 'REQ-4.1-07', 'REQ-4.1-11', 'REQ-4.1-17'],
       method: 'POST',
-      path: '/user-accounts/invitations',
+      path: '/account-invitations/:id/approve',
       kind: 'happy',
       res,
-      expect: 201,
+      expect: 200,
       check: row?.m?.onboarding_pending === true && !!audit,
       db: `account ${JSON.stringify(row)}`,
     });
-    res = await api('POST', '/user-accounts/invitations', {
+    res = await api('POST', '/account-invitations', {
       token: tokens.curatorA,
-      body: { email: 'new.curator@example.test', fullName: 'Again' },
+      body: {
+        email: 'new.curator@example.test',
+        fullName: 'Again',
+        role: 'CURATOR',
+      },
     });
     record({
       id: 'ACCT-INVITE-DUP',
-      module: 'user-accounts',
+      module: 'account-invitations',
       srs: ['REQ-4.1-07'],
       method: 'POST',
-      path: '/user-accounts/invitations',
+      path: '/account-invitations',
       kind: 'invalid-input',
       res,
       expect: [400, 409, 422],
     });
-    res = await api('POST', '/user-accounts/invitations', {
+    res = await api('POST', '/account-invitations', {
       token: tokens.curatorA,
-      body: { email: 'bad', fullName: '' },
+      body: { email: 'bad', fullName: '', role: 'CURATOR' },
     });
     record({
       id: 'ACCT-INVITE-INVALID',
-      module: 'user-accounts',
+      module: 'account-invitations',
       srs: ['REQ-4.1-07'],
       method: 'POST',
-      path: '/user-accounts/invitations',
+      path: '/account-invitations',
       kind: 'invalid-input',
       res,
       expect: 400,
@@ -786,13 +828,20 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
   });
 
   it('runs Developer curator management with recorded authorization (REQ-4.2-02/03)', async () => {
-    let res = await api('POST', '/developer/curators/onboard', {
+    // The Developer's invitation waits for a curator's approval.
+    let res = await api('POST', '/account-invitations', {
       token: tokens.developer,
       body: {
         email: 'initial.curator@example.test',
         fullName: 'Initial Curator',
+        role: 'CURATOR',
       },
     });
+    if (res.body?.status === 'PENDING') {
+      res = await api('POST', `/account-invitations/${res.body.id}/approve`, {
+        token: tokens.curatorA,
+      });
+    }
     const created = await one(
       `SELECT ua.id, ua.status, u.raw_app_meta_data m FROM user_account ua JOIN auth.users u ON u.id=ua.auth_user_id WHERE u.email='initial.curator@example.test'`,
     );
@@ -801,10 +850,10 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
       module: 'developer',
       srs: ['REQ-4.2-02', 'REQ-4.2-09'],
       method: 'POST',
-      path: '/developer/curators/onboard',
+      path: '/account-invitations/:id/approve',
       kind: 'happy',
       res,
-      expect: 201,
+      expect: [200, 201],
       check: !!created,
       db: `created ${JSON.stringify(created)}`,
     });
@@ -841,7 +890,7 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
         note: `invite-link session before password setup got ${res.status}`,
       });
     }
-    res = await api('POST', '/developer/curators/onboard', {
+    res = await api('POST', '/account-invitations', {
       token: tokens.developer,
       body: { email: 'x' },
     });
@@ -850,7 +899,7 @@ describe('Authentication and accounts (§4.1, §4.2)', () => {
       module: 'developer',
       srs: ['REQ-4.2-02'],
       method: 'POST',
-      path: '/developer/curators/onboard',
+      path: '/account-invitations',
       kind: 'invalid-input',
       res,
       expect: 400,

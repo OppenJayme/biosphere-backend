@@ -16,6 +16,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { SpecimensModule } from './specimens/specimens.module';
 import { SpecimenLotsModule } from './specimen-lots/specimen-lots.module';
 import { StorageLocationsModule } from './storage-locations/storage-locations.module';
+import { AccountInvitationsModule } from './account-invitations/account-invitations.module';
 import { DeveloperModule } from './developer/developer.module';
 import { FaqModule } from './faq/faq.module';
 import { AuditModule } from './audit/audit.module';
@@ -48,6 +49,7 @@ import { PushModule } from './push/push.module';
     NotificationsModule,
     PushModule,
     DeveloperModule,
+    AccountInvitationsModule,
     StorageLocationsModule,
     SpecimensModule,
     SpecimenLotsModule,

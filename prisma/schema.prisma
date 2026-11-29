@@ -996,6 +996,9 @@ model tag {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model user_account {
   user_notification_state                            user_notification_state[]
+  invitation_request_requested                       account_invitation_request[] @relation("invitation_request_requested_by")
+  invitation_request_reviewed                        account_invitation_request[] @relation("invitation_request_reviewed_by")
+  invitation_request_created                         account_invitation_request[] @relation("invitation_request_created_account")
   id                                                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   auth_user_id                                       String                      @unique @db.Uuid
   full_name                                          String
@@ -1024,6 +1027,33 @@ model user_account {
   users                                              users                       @relation(fields: [auth_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   visit_request                                      visit_request[]
 
+  @@schema("public")
+}
+
+/// A request to invite a new account, held until a person in the other role
+/// approves it (panel recommendation, 2026-11-29): a curator's request needs a
+/// Developer, a Developer's needs a curator. Nothing exists in Supabase Auth
+/// and no email is sent until approval. SQL migration owns the check
+/// constraints, the one-pending-request-per-email index and forced RLS.
+model account_invitation_request {
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email              String                    @db.VarChar(255)
+  full_name          String                    @db.VarChar(255)
+  role               user_role
+  status             invitation_request_status @default(PENDING)
+  requested_by       String                    @db.Uuid
+  approver_role      user_role
+  reviewed_by        String?                   @db.Uuid
+  reviewed_at        DateTime?                 @db.Timestamptz(6)
+  review_note        String?                   @db.VarChar(500)
+  created_account_id String?                   @db.Uuid
+  created_at         DateTime                  @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime                  @default(now()) @db.Timestamptz(6)
+  requester          user_account              @relation("invitation_request_requested_by", fields: [requested_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reviewer           user_account?             @relation("invitation_request_reviewed_by", fields: [reviewed_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  created_account    user_account?             @relation("invitation_request_created_account", fields: [created_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status, created_at(sort: Desc)], map: "idx_account_invitation_request_status")
   @@schema("public")
 }
 
@@ -1223,6 +1253,15 @@ enum general_inquiry_status {
   REVIEWED
   TURNED_TO_VISIT_REQUEST
   CLOSED
+
+  @@schema("public")
+}
+
+enum invitation_request_status {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
 
   @@schema("public")
 }
