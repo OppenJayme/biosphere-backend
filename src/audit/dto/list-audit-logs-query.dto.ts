@@ -44,6 +44,18 @@ export class ListAuditLogsQueryDto {
   @MaxLength(100)
   module?: string;
 
+  /**
+   * Leave out one module (case-insensitive), e.g. "auth" so the curator Audit Log can open on
+   * collection changes without every sign-in. Applies together with the other filters.
+   */
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  excludeModule?: string;
+
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
   @Transform(trimString)
