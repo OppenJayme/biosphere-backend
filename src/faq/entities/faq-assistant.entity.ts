@@ -45,7 +45,10 @@ export class PublicFaqQuestion {
 }
 
 export class PublicFaqAnswer extends PublicFaqQuestion {
-  @ApiProperty({ description: 'Stored curator-approved answer text' })
+  @ApiProperty({
+    description:
+      'Approved FAQ text, or validated AI wording when assisted is true; sources identify the approved entries.',
+  })
   answer!: string;
 }
 

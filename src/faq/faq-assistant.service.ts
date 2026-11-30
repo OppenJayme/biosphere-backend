@@ -72,8 +72,8 @@ function needsGroupCoordination(
  *
  * Order of decisions:
  * 1. Greetings, thanks, goodbyes and help requests get fixed replies.
- * 2. The deterministic matcher answers with stored curator text when it finds
- *    a direct match; a direct match never goes to the AI layer.
+ * 2. A direct match supplies approved facts for optional conversational wording.
+ *    Explicit FAQ choices and failed rewrites retain the exact stored answer.
  * 3. Otherwise, when the optional AI layer is enabled, up to five relevant
  *    approved entries are reworded into an answer that must cite them and pass
  *    the server-side evidence check.
@@ -218,24 +218,45 @@ export class FaqAssistantService {
         question,
         best.entry.answer,
       );
+      const redirect = groupCoordination
+        ? FaqAssistantRedirect.GENERAL_INQUIRY
+        : visitTransaction
+          ? visitRedirect
+          : null;
+      // Source chips are explicit requests to read the original FAQ, not a
+      // second rewrite. Ambiguity is resolved above before any generation.
+      const wording =
+        !dto.selectedFaqId && this.ai.isConversationalEnabled()
+          ? await this.ai.compose({
+              question,
+              history: dto.history ?? [],
+              previousTopic: context?.question,
+              sources: [
+                {
+                  id: best.entry.id,
+                  question: best.entry.question,
+                  answer: best.entry.answer,
+                },
+              ],
+              referral: redirect,
+              clientKey,
+            })
+          : { kind: 'none' as const };
+      const assisted = wording.kind === 'answer';
       return {
         outcome: FaqAssistantOutcome.ANSWERED,
         answer: {
           ...this.toPublicQuestion(best.entry),
-          answer: best.entry.answer,
+          answer: wording.kind === 'answer' ? wording.text : best.entry.answer,
         },
         related: relatedQuestions,
         message:
           visitTransaction && !groupCoordination
             ? FAQ_VISIT_REQUEST_MESSAGE
             : null,
-        redirect: groupCoordination
-          ? FaqAssistantRedirect.GENERAL_INQUIRY
-          : visitTransaction
-            ? visitRedirect
-            : null,
-        assisted: false,
-        sources: [],
+        redirect,
+        assisted,
+        sources: assisted ? [this.toPublicQuestion(best.entry)] : [],
         notice,
       };
     }
@@ -263,6 +284,9 @@ export class FaqAssistantService {
       AI_SOURCE_LIMIT,
       question,
     );
+    const groupReferral = hits.some(({ entry }) =>
+      needsGroupCoordination(question, entry.answer),
+    );
 
     const ai = await this.ai.compose({
       question,
@@ -274,17 +298,32 @@ export class FaqAssistantService {
         answer: entry.answer,
       })),
       clientKey,
+      referral: groupReferral
+        ? FaqAssistantRedirect.GENERAL_INQUIRY
+        : visitTransaction
+          ? visitRedirect
+          : null,
     });
     if (ai.kind === 'answer') {
       const cited = ai.sourceIds.map(
         (id) => hits.find(({ entry }) => entry.id === id)!.entry,
       );
+      const groupCoordination = cited.some((entry) =>
+        needsGroupCoordination(question, entry.answer),
+      );
       return {
         outcome: FaqAssistantOutcome.ANSWERED,
         answer: { ...this.toPublicQuestion(cited[0]), answer: ai.text },
         related: [],
-        message: visitTransaction ? FAQ_VISIT_REQUEST_MESSAGE : null,
-        redirect: visitTransaction ? visitRedirect : null,
+        message:
+          visitTransaction && !groupCoordination
+            ? FAQ_VISIT_REQUEST_MESSAGE
+            : null,
+        redirect: groupCoordination
+          ? FaqAssistantRedirect.GENERAL_INQUIRY
+          : visitTransaction
+            ? visitRedirect
+            : null,
         assisted: true,
         sources: cited.map((entry) => this.toPublicQuestion(entry)),
         notice,

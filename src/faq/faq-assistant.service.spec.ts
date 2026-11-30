@@ -13,7 +13,11 @@ import { FaqAssistantService } from './faq-assistant.service';
 
 const faqDelegate = { findMany: jest.fn() };
 const prismaMock = { faq_entry: faqDelegate };
-const aiMock = { isEnabled: jest.fn(), compose: jest.fn() };
+const aiMock = {
+  isEnabled: jest.fn(),
+  isConversationalEnabled: jest.fn(),
+  compose: jest.fn(),
+};
 
 const HOURS = {
   id: '11111111-1111-4111-8111-111111111111',
