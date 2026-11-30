@@ -287,6 +287,11 @@ export class FaqAssistantService {
     const groupReferral = hits.some(({ entry }) =>
       needsGroupCoordination(question, entry.answer),
     );
+    const aiRedirect = groupReferral
+      ? FaqAssistantRedirect.GENERAL_INQUIRY
+      : visitTransaction
+        ? visitRedirect
+        : null;
 
     const ai = await this.ai.compose({
       question,
@@ -298,32 +303,21 @@ export class FaqAssistantService {
         answer: entry.answer,
       })),
       clientKey,
-      referral: groupReferral
-        ? FaqAssistantRedirect.GENERAL_INQUIRY
-        : visitTransaction
-          ? visitRedirect
-          : null,
+      referral: aiRedirect,
     });
     if (ai.kind === 'answer') {
       const cited = ai.sourceIds.map(
         (id) => hits.find(({ entry }) => entry.id === id)!.entry,
       );
-      const groupCoordination = cited.some((entry) =>
-        needsGroupCoordination(question, entry.answer),
-      );
+      // Routing is decided from approved retrieval evidence, not the model's
+      // citation choices. Reuse the same decision passed into the composer.
       return {
         outcome: FaqAssistantOutcome.ANSWERED,
         answer: { ...this.toPublicQuestion(cited[0]), answer: ai.text },
         related: [],
         message:
-          visitTransaction && !groupCoordination
-            ? FAQ_VISIT_REQUEST_MESSAGE
-            : null,
-        redirect: groupCoordination
-          ? FaqAssistantRedirect.GENERAL_INQUIRY
-          : visitTransaction
-            ? visitRedirect
-            : null,
+          visitTransaction && !groupReferral ? FAQ_VISIT_REQUEST_MESSAGE : null,
+        redirect: aiRedirect,
         assisted: true,
         sources: cited.map((entry) => this.toPublicQuestion(entry)),
         notice,
@@ -337,7 +331,7 @@ export class FaqAssistantService {
           .slice(0, FAQ_MATCHING_RULES.MAX_RELATED)
           .map(({ entry }) => this.toPublicQuestion(entry)),
         message: ai.text,
-        redirect: visitTransaction ? visitRedirect : null,
+        redirect: aiRedirect,
         assisted: true,
         sources: [],
         notice,
@@ -345,7 +339,11 @@ export class FaqAssistantService {
     }
 
     if (visitTransaction) {
-      return this.visitRedirect(relatedQuestions, visitRedirect, notice);
+      return this.visitRedirect(
+        relatedQuestions,
+        aiRedirect ?? visitRedirect,
+        notice,
+      );
     }
     // Suggest approved questions the visitor may have meant ("Museum where"
     // offers "Where is the museum located?"). Choosing one asks it explicitly.

@@ -218,6 +218,16 @@ describe('Conversational approved FAQ answers (isolated HTTP)', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it('falls back to the approved hours when generation bridges a closed period', async () => {
+    answer('Friday hours are 11 AM to 1 PM.', friday.id);
+    const response = await ask({ question: friday.question });
+    expect(response.body).toMatchObject({
+      assisted: false,
+      sources: [],
+      answer: { answer: friday.answer },
+    });
+  });
+
   it.each([
     ['changed AM to PM', 'Saturday hours are 8:00 AM to 11:00 PM.'],
     ['invented fee', 'Saturday admission costs 100 pesos.'],

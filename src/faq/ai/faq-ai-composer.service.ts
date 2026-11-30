@@ -139,23 +139,29 @@ function links(text: string): string[] {
 }
 
 /** Normalize explicit clock times, including inherited AM/PM in a range. */
-function clockTimes(text: string): Set<string> {
-  const normalized = text.toLowerCase().replace(/([ap])\.?\s*m\.?\b/g, '$1m');
+function clockFacts(text: string): { times: Set<string>; ranges: Set<string> } {
+  const normalized = text
+    .toLowerCase()
+    .replace(/([ap])\.?\s*m\.?(?![a-z])/g, '$1m');
   const times = new Set<string>();
+  const ranges = new Set<string>();
   const key = (hour: string, minute: string | undefined, period: string) =>
     `${Number(hour)}:${minute ?? '00'}${period}`;
   for (const match of normalized.matchAll(
     /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/g,
   )) {
-    times.add(key(match[1], match[2], match[3] ?? match[6]));
-    times.add(key(match[4], match[5], match[6]));
+    const start = key(match[1], match[2], match[3] ?? match[6]);
+    const end = key(match[4], match[5], match[6]);
+    times.add(start);
+    times.add(end);
+    ranges.add(`${start}-${end}`);
   }
   for (const match of normalized.matchAll(
     /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/g,
   )) {
     times.add(key(match[1], match[2], match[3]));
   }
-  return times;
+  return { times, ranges };
 }
 
 /**
@@ -171,9 +177,15 @@ export function isSupportedBySources(
 ): boolean {
   if (ACTION_CLAIM.test(text)) return false;
   const evidence = sources.map((s) => `${s.question}\n${s.answer}`).join('\n');
-  const evidenceTimes = clockTimes(evidence);
-  for (const time of clockTimes(text)) {
-    if (!evidenceTimes.has(time)) return false;
+  // Questions are not assertions of opening hours. Keep approved range pairs
+  // intact: valid endpoints must not be recombined across a closed interval.
+  const approvedClocks = sources.map((source) => clockFacts(source.answer));
+  const generatedClocks = clockFacts(text);
+  for (const time of generatedClocks.times) {
+    if (!approvedClocks.some((facts) => facts.times.has(time))) return false;
+  }
+  for (const range of generatedClocks.ranges) {
+    if (!approvedClocks.some((facts) => facts.ranges.has(range))) return false;
   }
   const evidenceDigits = digitRuns(evidence);
   for (const run of digitRuns(text)) {

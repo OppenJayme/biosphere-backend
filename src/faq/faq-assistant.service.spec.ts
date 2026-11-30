@@ -120,6 +120,42 @@ describe('FaqAssistantService', () => {
     });
   });
 
+  it('keeps the same approved group referral when generation cites a different retrieved FAQ', async () => {
+    const booking = {
+      ...VISIT_HOWTO,
+      question: 'What is the booking procedure?',
+      answer: 'Use the Visit Request form for a museum tour.',
+      alternative_wording: [],
+      keywords: ['booking'],
+    };
+    faqDelegate.findMany.mockResolvedValue([HOURS, BATCH_SIZE, booking]);
+    aiMock.isEnabled.mockReturnValue(true);
+    aiMock.compose.mockResolvedValue({
+      kind: 'answer',
+      text: 'Use the approved booking procedure.',
+      sourceIds: [booking.id],
+    });
+    const result = await service.ask({
+      question:
+        'Can 60 visitors book a tour? Explain the booking procedure, batch coordination, and practical arrangements we should understand before planning our journey.',
+    });
+    expect(aiMock.compose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        referral: FaqAssistantRedirect.GENERAL_INQUIRY,
+        sources: expect.arrayContaining([
+          expect.objectContaining({ id: BATCH_SIZE.id }),
+          expect.objectContaining({ id: booking.id }),
+        ]),
+      }),
+    );
+    expect(result).toMatchObject({
+      assisted: true,
+      message: null,
+      redirect: FaqAssistantRedirect.GENERAL_INQUIRY,
+      sources: [expect.objectContaining({ id: booking.id })],
+    });
+  });
+
   it.each([25, 50])(
     'keeps regular booking guidance for a party of %i',
     async (size) => {

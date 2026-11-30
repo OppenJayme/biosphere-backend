@@ -43,6 +43,35 @@ const input = (sources: FaqAiSource[] = [HOURS, ADMISSION]) => ({
 });
 
 describe('isSupportedBySources', () => {
+  it.each([
+    ['8 AM to 11 AM and 1 PM to 4 PM', true],
+    ['8:00–11:00 AM and 1:00–4:00 PM', true],
+    ['11 AM to 1 PM', false],
+    ['11 a.m. to 1 p.m.', false],
+    ['11am–1pm', false],
+    ['8 AM to 4 PM', false],
+    ['4 PM to 8 AM', false],
+  ])('preserves the approved range pairs for %s', (range, supported) => {
+    const source = {
+      ...HOURS,
+      answer: 'Friday hours are 8:00-11:00 AM and 1:00-4:00 PM.',
+    };
+    expect(isSupportedBySources(`Friday hours are ${range}.`, [source])).toBe(
+      supported,
+    );
+  });
+
+  it('does not treat a question containing an unapproved range as hours evidence', () => {
+    const source = {
+      ...HOURS,
+      question: 'Can I come from 11 AM to 1 PM?',
+      answer: 'Friday hours are 8:00-11:00 AM and 1:00-4:00 PM.',
+    };
+    expect(
+      isSupportedBySources('Friday hours are 11 AM to 1 PM.', [source]),
+    ).toBe(false);
+  });
+
   it('preserves clock times and inherited meridiems rather than just matching digits', () => {
     const source = {
       ...HOURS,

@@ -641,8 +641,11 @@ must stay off.
    of the excerpts sent, and every digit run, day, month, number word,
    "free", currency symbol, email and link in it appears in the cited
    excerpts. Any claim to have booked, approved or confirmed something is
-   rejected. Explicit clock times also preserve their AM/PM period, including
-   ranges such as `8:00-11:00 AM`. Answers over 700 characters, partial or
+   rejected. Explicit clock times preserve their AM/PM period and complete
+   range pairs from approved answers. For example, `8:00-11:00 AM and
+   1:00-4:00 PM` cannot be recombined into `11 AM to 1 PM` or `8 AM to 4 PM`.
+   Questions are not treated as evidence of approved hours. Answers over 700
+   characters, partial or
    blocked output, refusals
    (`NO_ANSWER`), timeouts, rate limits and outages all fall back to the
    original approved answer for a direct match, or the curated no-match
@@ -655,9 +658,12 @@ must stay off.
    Request form; "Book us for tomorrow" is now recognized as one.
 
 The response adds `assisted` (true only for AI wording) and `sources` (the
-cited FAQ questions). The widget labels such answers "AI-assisted wording
-from approved FAQs" and shows the sources as chips that open the exact
-approved answer. The ask DTO accepts `history`: at most four non-empty
+cited FAQ questions). With frontend #191, the compact heading beside source
+chips is "AI-reworded · Sources" for generated replies and "FAQ source" for
+stored answers. This identifies which question a non-assisted match answered
+without restoring the large bubble labels. Chips open the exact approved
+answer, and AI attribution is also available to screen readers. The ask DTO
+accepts `history`: at most four non-empty
 strings of up to 500 characters. History is kept only in the open widget,
 cleared by New chat and never stored by the backend.
 
@@ -681,6 +687,15 @@ pauses 1 minute, doubling per consecutive failure up to 15 minutes, honouring
 providers by binding another `AiProvider` to `FAQ_AI_PROVIDER` in
 `faq.module.ts`. The provider calls the REST API with Node's `fetch`; no
 `@google/genai` dependency was added (its newest release was three days old).
+
+Direct-match rewording shares these same hourly/daily limits with unmatched
+questions; it does not have a separate allowance. Enabling it spends quota on
+common matched questions too, so unmatched questions may lose AI assistance
+after that shared allowance is exhausted. Matched replies can also wait up to
+the configured timeout (8 seconds by default) before returning stored wording.
+Assess expected usage, acceptable delay and provider billing controls before
+public enablement. Do not automatically raise the limits: keep the cap and
+approved-answer fallback if strict cost control is the priority.
 
 ### Provider findings (checked 2026-11-09, not legal advice)
 
@@ -762,6 +777,9 @@ Ambiguous matches keep deterministic clarification choices. The model is
 instructed to preserve relevant conditions/exceptions and to add no booking
 instructions. Application code owns referrals, including oversized-group
 coordination and existing-request changes/cancellations to General Inquiry.
+In the retrieval/AI path, the group-referral decision uses the retrieved active
+approved entries both before generation and for the final response; model
+citation choices cannot change that destination.
 Explicit conflicting form guidance is rejected. Match thresholds and approved
 content are unchanged.
 
