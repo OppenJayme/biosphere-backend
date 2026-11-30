@@ -198,78 +198,13 @@ describe('User accounts (e2e)', () => {
     ]);
   });
 
-  describe('POST /user-accounts/invitations', () => {
-    const body = { email: ' Juan@USC.edu.ph ', fullName: 'Juan dela Cruz' };
-
-    it('rejects unauthenticated requests', async () => {
-      await request(app.getHttpServer())
-        .post('/user-accounts/invitations')
-        .send(body)
-        .expect(401);
-      expect(inviteUserByEmail).not.toHaveBeenCalled();
-    });
-
-    it('rejects developers', async () => {
-      await request(app.getHttpServer())
-        .post('/user-accounts/invitations')
-        .set('Authorization', `Bearer ${developerToken}`)
-        .send(body)
-        .expect(403);
-      expect(inviteUserByEmail).not.toHaveBeenCalled();
-    });
-
-    it('rejects an inactive curator', async () => {
-      const response = await request(app.getHttpServer())
-        .post('/user-accounts/invitations')
-        .set('Authorization', `Bearer ${inactiveToken}`)
-        .send(body);
-      expect([401, 403]).toContain(response.status);
-      expect(inviteUserByEmail).not.toHaveBeenCalled();
-    });
-
-    it('rejects an invalid body or an attempt to pick the role', async () => {
-      for (const invalid of [
-        { email: 'nope', fullName: 'Juan' },
-        { ...body, role: 'DEVELOPER' },
-      ]) {
-        await request(app.getHttpServer())
-          .post('/user-accounts/invitations')
-          .set('Authorization', `Bearer ${curatorToken}`)
-          .send(invalid)
-          .expect(400);
-      }
-      expect(inviteUserByEmail).not.toHaveBeenCalled();
-    });
-
-    it('lets a curator invite another curator', async () => {
-      const response = await request(app.getHttpServer())
-        .post('/user-accounts/invitations')
-        .set('Authorization', `Bearer ${curatorToken}`)
-        .send(body)
-        .expect(201);
-
-      expect(inviteUserByEmail).toHaveBeenCalledWith(
-        'juan@usc.edu.ph',
-        expect.objectContaining({ data: { role: 'CURATOR' } }),
-      );
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ role: 'CURATOR', status: 'ACTIVE' }),
-        }),
-      );
-      expect(auditCreate).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          action: 'INVITE_CURATOR',
-          status: 'SUCCESS',
-          user_id: '22222222-2222-4222-8222-222222222222',
-        }),
-      });
-      expect(response.body).toMatchObject({
-        id: '88888888-8888-4888-8888-888888888888',
-        email: 'juan@usc.edu.ph',
-        inviteAccepted: false,
-      });
-    });
+  it('no longer invites directly: new invitations need Developer approval', async () => {
+    await request(app.getHttpServer())
+      .post('/user-accounts/invitations')
+      .set('Authorization', `Bearer ${curatorToken}`)
+      .send({ email: 'juan@usc.edu.ph', fullName: 'Juan dela Cruz' })
+      .expect(404);
+    expect(inviteUserByEmail).not.toHaveBeenCalled();
   });
 
   describe('POST /user-accounts/:id/resend-invitation', () => {

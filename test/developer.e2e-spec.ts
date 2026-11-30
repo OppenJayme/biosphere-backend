@@ -180,9 +180,9 @@ describeLiveDeveloperE2e('Developer module (live e2e)', () => {
         .expect(403);
 
       await request(app.getHttpServer())
-        .post('/developer/curators/onboard')
+        .post('/developer/curators/handover')
         .set('Authorization', `Bearer ${curatorToken}`)
-        .send({ email: 'blocked@example.com', fullName: 'Blocked' })
+        .send({})
         .expect(403);
 
       await request(app.getHttpServer())
@@ -203,9 +203,8 @@ describeLiveDeveloperE2e('Developer module (live e2e)', () => {
   });
 
   describe('curator account administration (REQ-4.2-02/03)', () => {
-    const testEmail = `e2e-onboard-${randomUUID()}@example.com`;
-    let onboardedAccountId: string;
-    let onboardedAuthUserId: string;
+    let onboardedAccountId: string | undefined;
+    let onboardedAuthUserId: string | undefined;
 
     afterAll(async () => {
       if (onboardedAccountId) {
@@ -218,42 +217,6 @@ describeLiveDeveloperE2e('Developer module (live e2e)', () => {
           .deleteUser(onboardedAuthUserId)
           .catch(() => undefined);
       }
-    });
-
-    it('rejects onboarding with an invalid email (DTO validation)', () => {
-      return request(app.getHttpServer())
-        .post('/developer/curators/onboard')
-        .set('Authorization', `Bearer ${developerToken}`)
-        .send({ email: 'not-an-email', fullName: 'Bad Email' })
-        .expect(400);
-    });
-
-    it('onboards a new curator and returns an ACTIVE curator account', async () => {
-      const res = await request(app.getHttpServer())
-        .post('/developer/curators/onboard')
-        .set('Authorization', `Bearer ${developerToken}`)
-        .send({ email: testEmail, fullName: 'E2E Onboarded Curator' });
-
-      if (
-        res.status === 409 &&
-        String(res.body?.message).toLowerCase().includes('rate limit')
-      ) {
-        console.warn(
-          '[ATTENTION] Supabase email invite rate limit exceeded. ' +
-            'Onboarding coverage was skipped because of Supabase infrastructure.',
-        );
-        return;
-      }
-
-      expect(res.status).toBe(201);
-
-      expect(res.body).toMatchObject({
-        fullName: 'E2E Onboarded Curator',
-        role: 'CURATOR',
-        status: 'ACTIVE',
-      });
-      onboardedAccountId = res.body.id;
-      onboardedAuthUserId = res.body.authUserId;
     });
 
     it('404s when changing status on an unknown account id', () => {

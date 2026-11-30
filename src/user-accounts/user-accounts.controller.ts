@@ -1,4 +1,7 @@
-/** Curator account list, curator-to-curator invitations and invitation resends for the curator Users page. */
+/**
+ * Curator account list and invitation resends for the curator Users page.
+ * New invitations go through /account-invitations and need Developer approval.
+ */
 
 import {
   Body,
@@ -13,7 +16,6 @@ import {
 } from '@nestjs/common';
 import {
   ApiConflictResponse,
-  ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -22,7 +24,6 @@ import {
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../auth/types/auth.types';
-import { InviteCuratorDto } from './dto/invite-curator.dto';
 import { UserAccountsService } from './user-accounts.service';
 import { UserAccountSummary } from './entities/user-account-summary.entity';
 
@@ -41,22 +42,6 @@ export class UserAccountsController {
   @ApiOkResponse({ type: UserAccountSummary, isArray: true })
   list(): Promise<UserAccountSummary[]> {
     return this.service.list();
-  }
-
-  @Post('invitations')
-  @ApiOperation({
-    summary:
-      'Invite another curator: creates a separate curator account and emails a password-setup link (REQ-4.1-07)',
-  })
-  @ApiCreatedResponse({ type: UserAccountSummary })
-  @ApiConflictResponse({
-    description: 'The email already belongs to an account',
-  })
-  invite(
-    @Body() dto: InviteCuratorDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ): Promise<UserAccountSummary> {
-    return this.service.inviteCurator(dto, user);
   }
 
   @Post(':id/resend-invitation')
