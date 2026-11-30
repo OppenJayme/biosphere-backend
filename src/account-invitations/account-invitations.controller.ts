@@ -8,7 +8,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseEnumPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -19,7 +18,6 @@ import {
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
-  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -28,10 +26,10 @@ import type { AuthenticatedUser } from '../auth/types/auth.types';
 import { AccountInvitationsService } from './account-invitations.service';
 import { CreateInvitationRequestDto } from './dto/create-invitation-request.dto';
 import { RejectInvitationRequestDto } from './dto/reject-invitation-request.dto';
+import { ListInvitationRequestsQueryDto } from './dto/list-invitation-requests-query.dto';
 import {
-  INVITATION_REQUEST_STATUSES,
   InvitationRequestEntity,
-  type InvitationRequestStatus,
+  InvitationRequestPage,
 } from './entities/invitation-request.entity';
 
 @ApiTags('account-invitations')
@@ -42,25 +40,16 @@ export class AccountInvitationsController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'List invitation requests, newest first' })
-  @ApiQuery({
-    name: 'status',
-    required: false,
-    enum: INVITATION_REQUEST_STATUSES,
+  @ApiOperation({
+    summary:
+      'One page of invitation requests for a view, newest first, with counts for every view (filtered in the database)',
   })
-  @ApiOkResponse({ type: InvitationRequestEntity, isArray: true })
+  @ApiOkResponse({ type: InvitationRequestPage })
   list(
     @CurrentUser() user: AuthenticatedUser,
-    @Query(
-      'status',
-      new ParseEnumPipe(
-        Object.fromEntries(INVITATION_REQUEST_STATUSES.map((s) => [s, s])),
-        { optional: true },
-      ),
-    )
-    status?: InvitationRequestStatus,
-  ): Promise<InvitationRequestEntity[]> {
-    return this.service.list(user, status);
+    @Query() query: ListInvitationRequestsQueryDto,
+  ): Promise<InvitationRequestPage> {
+    return this.service.list(user, query);
   }
 
   @Post()
@@ -104,6 +93,20 @@ export class AccountInvitationsController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<InvitationRequestEntity> {
     return this.service.reject(id, dto, user);
+  }
+
+  @Post(':id/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Check status: settle a request whose approval outcome was not confirmed, against Supabase Auth',
+  })
+  @ApiOkResponse({ type: InvitationRequestEntity })
+  reconcile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<InvitationRequestEntity> {
+    return this.service.reconcile(id, user);
   }
 
   @Post(':id/cancel')

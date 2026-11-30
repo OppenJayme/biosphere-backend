@@ -942,6 +942,13 @@ export const ROUTES: RouteEntry[] = [
   },
   {
     method: 'POST',
+    path: '/account-invitations/:id/reconcile',
+    access: 'ANY_AUTHENTICATED',
+    controller: 'src/account-invitations/account-invitations.controller.ts',
+    handler: 'reconcile',
+  },
+  {
+    method: 'POST',
     path: '/account-invitations/:id/cancel',
     access: 'ANY_AUTHENTICATED',
     controller: 'src/account-invitations/account-invitations.controller.ts',

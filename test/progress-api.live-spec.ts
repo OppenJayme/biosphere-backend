@@ -383,7 +383,7 @@ function moduleOf(path: string) {
 }
 
 // ---------------------------------------------------------------------------
-describe('Route access matrix (all 143 routes)', () => {
+describe('Route access matrix (all 144 routes)', () => {
   it('rejects missing and invalid JWTs on every protected route (REQ-4.1-06)', async () => {
     for (const r of ROUTES.filter((x) => x.access !== 'PUBLIC')) {
       const path = concrete(r.path);

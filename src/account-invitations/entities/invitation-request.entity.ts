@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const INVITATION_REQUEST_STATUSES = [
   'PENDING',
+  'PROVISIONING',
   'APPROVED',
   'REJECTED',
   'CANCELLED',
@@ -74,4 +75,53 @@ export class InvitationRequestEntity {
 
   @ApiProperty({ description: 'The caller may cancel this request' })
   canCancel!: boolean;
+
+  @ApiProperty({
+    description:
+      'The single first-curator invitation sent before any curator existed',
+  })
+  bootstrap!: boolean;
+
+  @ApiProperty({
+    description:
+      'PROVISIONING and older than the in-flight window: the outcome is unconfirmed and needs a status check',
+  })
+  needsCheck!: boolean;
+
+  @ApiProperty({
+    description: 'The caller may run the status check (reconcile) now',
+  })
+  canReconcile!: boolean;
+}
+
+export class InvitationRequestCounts {
+  @ApiProperty({ description: 'Requests the caller can act on now' })
+  needsAction!: number;
+
+  @ApiProperty({ description: 'PENDING or PROVISIONING' })
+  open!: number;
+
+  @ApiProperty({ description: 'APPROVED, REJECTED or CANCELLED' })
+  decided!: number;
+
+  @ApiProperty()
+  all!: number;
+}
+
+/** One page of a server-side filtered list, with counts for every filter. */
+export class InvitationRequestPage {
+  @ApiProperty({ type: InvitationRequestEntity, isArray: true })
+  items!: InvitationRequestEntity[];
+
+  @ApiProperty({ description: 'Requests matching the chosen view' })
+  total!: number;
+
+  @ApiProperty()
+  page!: number;
+
+  @ApiProperty()
+  limit!: number;
+
+  @ApiProperty({ type: InvitationRequestCounts })
+  counts!: InvitationRequestCounts;
 }

@@ -203,8 +203,8 @@ describeLiveDeveloperE2e('Developer module (live e2e)', () => {
   });
 
   describe('curator account administration (REQ-4.2-02/03)', () => {
-    let onboardedAccountId: string;
-    let onboardedAuthUserId: string;
+    let onboardedAccountId: string | undefined;
+    let onboardedAuthUserId: string | undefined;
 
     afterAll(async () => {
       if (onboardedAccountId) {

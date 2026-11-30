@@ -1033,8 +1033,9 @@ model user_account {
 /// A request to invite a new account, held until a person in the other role
 /// approves it (panel recommendation, 2026-11-29): a curator's request needs a
 /// Developer, a Developer's needs a curator. Nothing exists in Supabase Auth
-/// and no email is sent until approval. SQL migration owns the check
-/// constraints, the one-pending-request-per-email index and forced RLS.
+/// and no email is sent until approval. SQL migrations own the check
+/// constraints, the one-open-request-per-email and single-bootstrap indexes,
+/// and forced RLS.
 model account_invitation_request {
   id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email              String                    @db.VarChar(255)
@@ -1049,11 +1050,17 @@ model account_invitation_request {
   created_account_id String?                   @db.Uuid
   created_at         DateTime                  @default(now()) @db.Timestamptz(6)
   updated_at         DateTime                  @default(now()) @db.Timestamptz(6)
+  /// Set while an approval creates the account; a stale value means the outcome is unconfirmed.
+  provisioning_started_at DateTime?            @db.Timestamptz(6)
+  /// The single first-curator invitation sent before any curator existed.
+  bootstrap          Boolean                   @default(false)
+  last_error         String?                   @db.VarChar(500)
   requester          user_account              @relation("invitation_request_requested_by", fields: [requested_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
   reviewer           user_account?             @relation("invitation_request_reviewed_by", fields: [reviewed_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
   created_account    user_account?             @relation("invitation_request_created_account", fields: [created_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([status, created_at(sort: Desc)], map: "idx_account_invitation_request_status")
+  @@index([approver_role, status, created_at(sort: Desc)], map: "idx_account_invitation_request_approver")
   @@schema("public")
 }
 
@@ -1259,6 +1266,7 @@ enum general_inquiry_status {
 
 enum invitation_request_status {
   PENDING
+  PROVISIONING
   APPROVED
   REJECTED
   CANCELLED
