@@ -624,8 +624,12 @@ must stay off.
    A leading greeting is stripped, so "Hello, where is the museum?" is matched
    as a question.
 2. **Direct match.** The existing deterministic matcher runs unchanged. A
-   direct or clarified match returns the curator's exact stored answer and
-   never calls the AI.
+   direct match returns the curator's exact stored answer by default. With
+   both AI switches below enabled, its single approved entry supplies facts
+   for a friendly English reply tailored to the visitor's question. Selecting
+   an approved question/source chip always opens the exact stored answer.
+   A failed, refused, invalid or quota-limited rewrite also returns that
+   original answer, with `assisted=false`; it does not become a no-match.
 3. **AI wording (optional, off by default).** Only when there is no direct
    match, up to five ACTIVE entries are chosen by IDF-weighted retrieval
    (`retrieveFaqCandidates`), under the same scope rule as direct matching
@@ -637,9 +641,15 @@ must stay off.
    of the excerpts sent, and every digit run, day, month, number word,
    "free", currency symbol, email and link in it appears in the cited
    excerpts. Any claim to have booked, approved or confirmed something is
-   rejected. Answers over 700 characters, partial or blocked output, refusals
+   rejected. Explicit clock times preserve their AM/PM period and complete
+   range pairs from approved answers. For example, `8:00-11:00 AM and
+   1:00-4:00 PM` cannot be recombined into `11 AM to 1 PM` or `8 AM to 4 PM`.
+   Questions are not treated as evidence of approved hours. Answers over 700
+   characters, partial or
+   blocked output, refusals
    (`NO_ANSWER`), timeouts, rate limits and outages all fall back to the
-   curated no-match response. These checks cannot detect every unsupported
+   original approved answer for a direct match, or the curated no-match
+   response otherwise. These checks cannot detect every unsupported
    paraphrase (for example a dropped "not"), so AI answers are labelled and
    always link to the approved FAQs they cite.
 5. **Fallback.** No answer: the General Inquiry referral, plus up to three
@@ -648,9 +658,12 @@ must stay off.
    Request form; "Book us for tomorrow" is now recognized as one.
 
 The response adds `assisted` (true only for AI wording) and `sources` (the
-cited FAQ questions). The widget labels such answers "AI-assisted wording
-from approved FAQs" and shows the sources as chips that open the exact
-approved answer. The ask DTO accepts `history`: at most four non-empty
+cited FAQ questions). With frontend #191, the compact heading beside source
+chips is "AI-reworded · Sources" for generated replies and "FAQ source" for
+stored answers. This identifies which question a non-assisted match answered
+without restoring the large bubble labels. Chips open the exact approved
+answer, and AI attribution is also available to screen readers. The ask DTO
+accepts `history`: at most four non-empty
 strings of up to 500 characters. History is kept only in the open widget,
 cleared by New chat and never stored by the backend.
 
@@ -659,8 +672,9 @@ cleared by New chat and never stored by the backend.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CHATBOT_AI_ENABLED` | `false` | Master switch. AI runs only when `true` **and** a key is set. |
+| `CHATBOT_AI_CONVERSATIONAL_ENABLED` | `false` | Additionally permits direct-match conversational wording. Explicit choices stay verbatim; existing deployments retain their behavior unless opted in. |
 | `GEMINI_API_KEY` | empty | Google AI Studio key. Server-side only; sent in a header, never logged or returned. Never use `NEXT_PUBLIC_*`. |
-| `GEMINI_MODEL` | `gemini-2.5-flash-lite` | Model id; an unsafe value falls back to the default. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model id; an unsafe value falls back to the source-code default. Confirm provider availability separately. |
 | `CHATBOT_AI_MAX_PER_CLIENT_PER_HOUR` | `10` | AI-assisted messages per client IP per hour. |
 | `CHATBOT_AI_DAILY_LIMIT` | `200` | AI-assisted messages per server process per day. |
 | `CHATBOT_AI_TIMEOUT_MS` | `8000` | Per-request timeout (1000-20000). |
@@ -673,6 +687,15 @@ pauses 1 minute, doubling per consecutive failure up to 15 minutes, honouring
 providers by binding another `AiProvider` to `FAQ_AI_PROVIDER` in
 `faq.module.ts`. The provider calls the REST API with Node's `fetch`; no
 `@google/genai` dependency was added (its newest release was three days old).
+
+Direct-match rewording shares these same hourly/daily limits with unmatched
+questions; it does not have a separate allowance. Enabling it spends quota on
+common matched questions too, so unmatched questions may lose AI assistance
+after that shared allowance is exhausted. Matched replies can also wait up to
+the configured timeout (8 seconds by default) before returning stored wording.
+Assess expected usage, acceptable delay and provider billing controls before
+public enablement. Do not automatically raise the limits: keep the cap and
+approved-answer fallback if strict cost control is the priority.
 
 ### Provider findings (checked 2026-11-09, not legal advice)
 
@@ -738,5 +761,44 @@ evaluation set. Deploy the backend first: the old widget rejects the
   suggestions with AI off, and reduces how often the AI is needed.
 - To turn AI off immediately, set `CHATBOT_AI_ENABLED=false` and restart. The
   assistant keeps answering from approved FAQs.
+- To disable only direct-match rewriting, set
+  `CHATBOT_AI_CONVERSATIONAL_ENABLED=false` and restart. No schema change,
+  saved FAQ edit or frontend deployment is required for this switch.
 - Rotate the key in Google AI Studio if it is exposed. It must belong to a
   project-controlled account, not a personal student account, before turnover.
+
+### Direct-match conversational wording — 2026-11-30
+
+This opt-in revision addresses questions such as “Can I visit on Saturday
+afternoon?” with a short explanation based on the approved hours rather than
+only repeating the FAQ. Follow-ups such as “How about Friday?” still retrieve
+the relevant active FAQ; previous questions never supply museum facts.
+Ambiguous matches keep deterministic clarification choices. The model is
+instructed to preserve relevant conditions/exceptions and to add no booking
+instructions. Application code owns referrals, including oversized-group
+coordination and existing-request changes/cancellations to General Inquiry.
+In the retrieval/AI path, the group-referral decision uses the retrieved active
+approved entries both before generation and for the final response; model
+citation choices cannot change that destination.
+Explicit conflicting form guidance is rejected. Match thresholds and approved
+content are unchanged.
+
+`test/faq-conversational.e2e-spec.ts` exercises real HTTP DTO/controller,
+matching, composition, source checks and quota/failure fallback with synthetic
+knowledge and a synthetic provider. It loads no app `.env`, scheduled jobs,
+real credentials or database connection. Existing FAQ HTTP and unit suites
+cover the unchanged baseline. These checks verify the integration and known
+failure cases, not live Gemini reliability, multilingual quality or complete
+semantic entailment. Curator review of generated policy-sensitive replies is
+still needed before public enablement. No zero-cost guarantee is implied:
+in-memory process quotas do not configure provider billing limits.
+
+Local verification on 2026-11-30: 86 relevant unit checks, 73 isolated HTTP
+checks (including 23 conversational cases), 25 synthetic quality evaluations,
+36 curator-content fixture evaluations and 16 frontend request checks passed.
+Changed TypeScript files passed ESLint and the backend build passed. Two
+manual requests through the local backend and configured Gemini integration
+returned cited, AI-assisted answers for Saturday afternoon and the Friday
+follow-up. Those requests read active public FAQs and did not change records.
+This is a two-question provider smoke check, not public rollout approval or a
+claim that all generated answers are accurate. No production settings changed.
