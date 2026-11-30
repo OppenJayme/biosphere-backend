@@ -12,7 +12,6 @@ import type { AuthenticatedUser } from '../auth/types/auth.types';
 
 const developerServiceMock = {
   listCuratorAccounts: jest.fn(),
-  onboardInitialCurator: jest.fn(),
   updateCuratorStatus: jest.fn(),
   resendCuratorInvite: jest.fn(),
   createArAsset: jest.fn(),
@@ -55,21 +54,6 @@ describe('DeveloperController', () => {
 
     expect(developerServiceMock.listCuratorAccounts).toHaveBeenCalledWith();
     expect(result).toEqual([{ id: 'a' }]);
-  });
-
-  it('onboardInitialCurator passes the DTO and acting user id', async () => {
-    const dto = { email: 'new@example.com', fullName: 'New Curator' };
-    developerServiceMock.onboardInitialCurator.mockResolvedValue({
-      id: 'account-1',
-    });
-
-    const result = await controller.onboardInitialCurator(dto, currentUser);
-
-    expect(developerServiceMock.onboardInitialCurator).toHaveBeenCalledWith(
-      dto,
-      currentUser.id,
-    );
-    expect(result).toEqual({ id: 'account-1' });
   });
 
   it('resendCuratorInvite passes the id and acting user id', async () => {

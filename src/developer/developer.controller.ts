@@ -17,7 +17,6 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../auth/types/auth.types';
 import { DeveloperService } from './developer.service';
-import { OnboardCuratorDto } from './dto/onboard-curator.dto';
 import { UpdateCuratorStatusDto } from './dto/update-curator-status.dto';
 import { HandOverCuratorDto } from './dto/hand-over-curator.dto';
 import { CreateArAssetDto } from './dto/create-ar-asset.dto';
@@ -33,14 +32,6 @@ export class DeveloperController {
   @Get('curators')
   listCurators() {
     return this.developerService.listCuratorAccounts();
-  }
-
-  @Post('curators/onboard')
-  onboardInitialCurator(
-    @Body() dto: OnboardCuratorDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.developerService.onboardInitialCurator(dto, user.id);
   }
 
   // Emails a new password-setup link while the invitation is still pending.

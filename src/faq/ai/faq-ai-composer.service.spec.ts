@@ -43,6 +43,53 @@ const input = (sources: FaqAiSource[] = [HOURS, ADMISSION]) => ({
 });
 
 describe('isSupportedBySources', () => {
+  it.each([
+    ['8 AM to 11 AM and 1 PM to 4 PM', true],
+    ['8:00–11:00 AM and 1:00–4:00 PM', true],
+    ['11 AM to 1 PM', false],
+    ['11 a.m. to 1 p.m.', false],
+    ['11am–1pm', false],
+    ['8 AM to 4 PM', false],
+    ['4 PM to 8 AM', false],
+  ])('preserves the approved range pairs for %s', (range, supported) => {
+    const source = {
+      ...HOURS,
+      answer: 'Friday hours are 8:00-11:00 AM and 1:00-4:00 PM.',
+    };
+    expect(isSupportedBySources(`Friday hours are ${range}.`, [source])).toBe(
+      supported,
+    );
+  });
+
+  it('does not treat a question containing an unapproved range as hours evidence', () => {
+    const source = {
+      ...HOURS,
+      question: 'Can I come from 11 AM to 1 PM?',
+      answer: 'Friday hours are 8:00-11:00 AM and 1:00-4:00 PM.',
+    };
+    expect(
+      isSupportedBySources('Friday hours are 11 AM to 1 PM.', [source]),
+    ).toBe(false);
+  });
+
+  it('preserves clock times and inherited meridiems rather than just matching digits', () => {
+    const source = {
+      ...HOURS,
+      answer: 'Saturday hours are 8:00-11:00 AM only.',
+    };
+    expect(
+      isSupportedBySources('Saturday hours are 8:00 AM to 11:00 AM.', [source]),
+    ).toBe(true);
+    expect(
+      isSupportedBySources('Saturday hours are 8 AM to 11 PM.', [source]),
+    ).toBe(false);
+    expect(isSupportedBySources('Saturday hours are 11:08 AM.', [source])).toBe(
+      false,
+    );
+    expect(
+      isSupportedBySources('Saturday hours are 8 a.m. to 11 a.m.', [source]),
+    ).toBe(true);
+  });
   it('accepts reworded answers whose details all appear in the sources', () => {
     expect(
       isSupportedBySources(
@@ -61,6 +108,7 @@ describe('isSupportedBySources', () => {
   it.each([
     ['an invented time', 'On Saturday it opens at 9:00 AM.'],
     ['an invented day', 'It is open on Saturday and Sunday from 8:00 AM.'],
+    ['an invented plural day', 'It is open on Sundays from 8:00 AM.'],
     ['a changed price', 'Admission is ₱100.'],
     ['an invented free claim', 'Entry on Saturday is free.'],
     ['a number in words', 'It is open for four hours on Saturday.'],
@@ -74,6 +122,41 @@ describe('isSupportedBySources', () => {
 });
 
 describe('FaqAiComposerService', () => {
+  it('requires a separate explicit opt-in and a configured master switch for direct rewrites', () => {
+    const generate = jest.fn();
+    expect(composer(ENABLED, generate).isConversationalEnabled()).toBe(false);
+    expect(
+      composer(
+        { ...ENABLED, CHATBOT_AI_CONVERSATIONAL_ENABLED: 'true' },
+        generate,
+      ).isConversationalEnabled(),
+    ).toBe(true);
+    expect(
+      composer(
+        { CHATBOT_AI_CONVERSATIONAL_ENABLED: 'true' },
+        generate,
+      ).isConversationalEnabled(),
+    ).toBe(false);
+  });
+
+  it('rejects generated form guidance that contradicts the application referral', async () => {
+    const source = {
+      ...HOURS,
+      answer:
+        'For a new booking use the Visit Request form. For changes send a General Inquiry.',
+    };
+    const generate = jest.fn().mockResolvedValue({
+      status: 'ANSWER',
+      answer: 'Use the Visit Request form.',
+      sourceIds: [source.id],
+    });
+    expect(
+      await composer(ENABLED, generate).compose({
+        ...input([source]),
+        referral: 'GENERAL_INQUIRY',
+      }),
+    ).toEqual({ kind: 'none' });
+  });
   it('does nothing when disabled, unconfigured or without sources', async () => {
     const generate = jest.fn();
     await expect(composer({}, generate).compose(input())).resolves.toEqual({
@@ -112,6 +195,7 @@ describe('FaqAiComposerService', () => {
       earlierVisitorQuestions: ['Where is the museum?'],
       previousTopic: null,
       latestQuestion: 'is it open saturday',
+      referral: null,
       SOURCES: [HOURS, ADMISSION],
     });
     expect(request.system).toContain(

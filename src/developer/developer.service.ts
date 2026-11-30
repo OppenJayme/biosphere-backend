@@ -21,16 +21,12 @@ import { SUPABASE_CLIENT } from '../supabase/supabase.constants';
 import { StorageService } from '../supabase/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { runSerializableTransaction } from '../prisma/serializable-transaction';
-import {
-  authUsersPastInvite,
-  ONBOARDING_PENDING_KEY,
-} from '../auth/onboarding';
+import { authUsersPastInvite } from '../auth/onboarding';
 import {
   RESEND_CURATOR_INVITE_ACTION,
   resendCuratorInvite,
   type ResentInvite,
 } from '../auth/invite-resend';
-import { OnboardCuratorDto } from './dto/onboard-curator.dto';
 import { UpdateCuratorStatusDto } from './dto/update-curator-status.dto';
 import { HandOverCuratorDto } from './dto/hand-over-curator.dto';
 import {
@@ -60,9 +56,6 @@ type ArModelReport = {
 };
 
 export const HAND_OVER_CURATOR_ACTION = 'HAND_OVER_CURATOR';
-
-const INVITE_NOT_COMPLETED =
-  'The invitation could not be completed and no account was created. Try again.';
 
 // An AR-deployable exhibit: the curator has marked it for AR preparation in
 // the exhibit module (REQ-4.13-02, SRS 4.2.2), it is not archived, and its
@@ -117,123 +110,6 @@ export class DeveloperService {
     return rows.map((row) =>
       this.toCuratorAccountEntity(row, pastInvite.has(row.auth_user_id)),
     );
-  }
-
-  async onboardInitialCurator(
-    dto: OnboardCuratorDto,
-    actingDeveloperId: string,
-  ): Promise<CuratorAccountEntity> {
-    // Checked first because the provider re-invites an unconfirmed user
-    // instead of refusing, which would then collide with their account row.
-    const existing = await this.prisma.users.findFirst({
-      where: { email: { equals: dto.email, mode: 'insensitive' } },
-      select: { id: true },
-    });
-    if (existing) {
-      await this.recordAudit({
-        actingAuthUserId: actingDeveloperId,
-        action: 'ONBOARD_CURATOR',
-        affectedRecordType: 'user_account',
-        status: 'FAILED',
-        details: {
-          email: dto.email,
-          reason: 'Email already belongs to an account.',
-        },
-      });
-      throw new ConflictException(
-        'An account with this email address already exists.',
-      );
-    }
-
-    const { data, error } = await this.supabase.auth.admin.inviteUserByEmail(
-      dto.email,
-      {
-        data: { role: 'CURATOR' },
-        redirectTo: this.buildFrontendRedirectUrl('/login/accept-invite'),
-      },
-    );
-
-    if (error || !data?.user) {
-      await this.recordAudit({
-        actingAuthUserId: actingDeveloperId,
-        action: 'ONBOARD_CURATOR',
-        affectedRecordType: 'user_account',
-        status: 'FAILED',
-        details: { email: dto.email, reason: error?.message },
-      });
-      throw new ConflictException(
-        error?.message ?? 'Unable to send the curator onboarding invitation.',
-      );
-    }
-
-    // The pending flag keeps the invite session out of protected APIs until
-    // a password is set. Only the service key can write app_metadata.
-    const { error: metadataError } =
-      await this.supabase.auth.admin.updateUserById(data.user.id, {
-        app_metadata: { role: 'CURATOR', [ONBOARDING_PENDING_KEY]: true },
-      });
-
-    if (metadataError) {
-      await this.rollBackInvite(data.user.id, dto.email);
-      await this.recordAudit({
-        actingAuthUserId: actingDeveloperId,
-        action: 'ONBOARD_CURATOR',
-        affectedRecordType: 'user_account',
-        status: 'FAILED',
-        details: { email: dto.email, reason: metadataError.message },
-      });
-      throw new InternalServerErrorException(INVITE_NOT_COMPLETED);
-    }
-
-    let accountRow: user_account;
-
-    try {
-      accountRow = await this.prisma.user_account.create({
-        data: {
-          auth_user_id: data.user.id,
-          full_name: dto.fullName,
-          role: 'CURATOR',
-          status: 'ACTIVE',
-        },
-      });
-    } catch (insertError) {
-      this.logger.error(
-        `Auth invite sent to ${dto.email} but the user_account record ` +
-          'could not be created.',
-        insertError instanceof Error ? insertError.stack : insertError,
-      );
-      // A unique violation means the auth user already has an account, so it
-      // is not this request's half-created invite and must not be removed.
-      const duplicate =
-        insertError instanceof Prisma.PrismaClientKnownRequestError &&
-        insertError.code === 'P2002';
-      if (!duplicate) await this.rollBackInvite(data.user.id, dto.email);
-      await this.recordAudit({
-        actingAuthUserId: actingDeveloperId,
-        action: 'ONBOARD_CURATOR',
-        affectedRecordType: 'user_account',
-        status: 'FAILED',
-        details: { email: dto.email, reason: this.errorMessage(insertError) },
-      });
-      if (duplicate) {
-        throw new ConflictException(
-          'An account with this email address already exists.',
-        );
-      }
-      throw new InternalServerErrorException(INVITE_NOT_COMPLETED);
-    }
-
-    await this.recordAudit({
-      actingAuthUserId: actingDeveloperId,
-      action: 'ONBOARD_CURATOR',
-      affectedRecordId: accountRow.id,
-      affectedRecordType: 'user_account',
-      status: 'SUCCESS',
-      details: { email: dto.email },
-    });
-
-    // Nobody has used the link yet.
-    return this.toCuratorAccountEntity(accountRow, false);
   }
 
   /**
@@ -1076,17 +952,6 @@ export class DeveloperService {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
     return `${frontendUrl}${normalizedPath}`;
-  }
-
-  /** Removes a half-created invite so its link stops working and a retry can succeed. */
-  private async rollBackInvite(authUserId: string, email: string) {
-    const { error } = await this.supabase.auth.admin.deleteUser(authUserId);
-    if (error) {
-      this.logger.error(
-        `Invite for ${email} failed and auth user ${authUserId} could not be ` +
-          `removed — manual reconciliation required: ${error.message}`,
-      );
-    }
   }
 
   private errorMessage(error: unknown): string {

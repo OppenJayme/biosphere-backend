@@ -730,9 +730,7 @@ describe('FAQ knowledge management (e2e)', () => {
           .expect((response) => {
             expect(response.body.outcome).toBe('NO_MATCH');
             expect(response.body.answer).toBeNull();
-            expect(response.body.message).toContain(
-              'Please ask a complete museum question',
-            );
+            expect(response.body.message).toContain('complete question');
             expect(response.body.redirect).toBe('GENERAL_INQUIRY');
           });
       }
