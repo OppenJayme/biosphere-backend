@@ -54,6 +54,10 @@ function matches(row: Row, where: Row | undefined): boolean {
           ? String(value).toLowerCase() === String(c.equals).toLowerCase()
           : value === c.equals;
       }
+      // A relation filter, e.g. requester: { status: 'ACTIVE' }.
+      if (value !== null && typeof value === 'object') {
+        return matches(value as Row, c);
+      }
       return false;
     }
     return value === condition;
@@ -85,7 +89,12 @@ function createWorld() {
   const person = (id: unknown) => {
     const account = accounts.find((a) => a.id === id);
     return account
-      ? { id: account.id, full_name: account.full_name, role: account.role }
+      ? {
+          id: account.id,
+          full_name: account.full_name,
+          role: account.role,
+          status: account.status,
+        }
       : null;
   };
   const view = (row: Row) => ({
@@ -175,7 +184,7 @@ function createWorld() {
       return Promise.resolve(view(row));
     }),
     updateMany: jest.fn(({ where, data }: { where: Row; data: Row }) => {
-      const hits = requests.filter((r) => matches(r, where));
+      const hits = requests.filter((r) => matches(view(r), where));
       for (const row of hits) {
         const next = { ...row, ...data };
         if (violatesIndexes(next, row))
@@ -271,6 +280,10 @@ function createWorld() {
     return actor;
   }
 
+  function deactivate(actor: AuthenticatedUser) {
+    accounts.find((a) => a.id === actor.accountId)!.status = 'INACTIVE';
+  }
+
   /** Pretends the approval started long enough ago to be checked. */
   function age(requestId: string) {
     const row = requests.find((r) => r.id === requestId)!;
@@ -287,6 +300,7 @@ function createWorld() {
     audits,
     faults,
     addAccount,
+    deactivate,
     age,
   };
 }
@@ -812,5 +826,98 @@ describe('server-side filtering and paging', () => {
       needsCheck: true,
       canReconcile: true,
     });
+  });
+});
+
+describe('requester recheck on approval', () => {
+  it('cancels instead of sending when the requester was deactivated while waiting', async () => {
+    const world = createWorld();
+    const curator = world.addAccount('CURATOR');
+    const developer = world.addAccount('DEVELOPER');
+    const request = await world.service.create(
+      invite('new@usc.edu.ph'),
+      curator,
+    );
+    world.deactivate(curator);
+
+    await expect(world.service.approve(request.id, developer)).rejects.toThrow(
+      'no longer active',
+    );
+
+    expect(world.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(world.requests[0]).toMatchObject({ status: 'CANCELLED' });
+    expect(world.requests[0].review_note).toMatch(
+      /no longer an active account/,
+    );
+    expect(world.audits.at(-1)).toMatchObject({
+      action: 'APPROVE_INVITATION',
+      status: 'DENIED',
+    });
+  });
+
+  it('the claim itself refuses a requester deactivated after the first check', async () => {
+    const world = createWorld();
+    const curator = world.addAccount('CURATOR');
+    const developer = world.addAccount('DEVELOPER');
+    const request = await world.service.create(
+      invite('new@usc.edu.ph'),
+      curator,
+    );
+    // Deactivated between findReviewable() and the conditional claim.
+    const original = world.prisma.account_invitation_request.findUnique;
+    world.prisma.account_invitation_request.findUnique = jest.fn(
+      async (args: { where: Row }) => {
+        const result = await original(args);
+        world.deactivate(curator);
+        return result;
+      },
+    );
+
+    await expect(world.service.approve(request.id, developer)).rejects.toThrow(
+      'Nothing was sent',
+    );
+    expect(world.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(world.requests[0].status).toBe('PENDING');
+  });
+
+  it('still lets an active requester be approved', async () => {
+    const world = createWorld();
+    const curator = world.addAccount('CURATOR');
+    const developer = world.addAccount('DEVELOPER');
+    const request = await world.service.create(
+      invite('new@usc.edu.ph'),
+      curator,
+    );
+
+    expect((await world.service.approve(request.id, developer)).status).toBe(
+      'APPROVED',
+    );
+  });
+});
+
+describe('bootstrap availability in the list', () => {
+  it('is reported only to the Developer, and only before any curator exists', async () => {
+    const world = createWorld();
+    const developer = world.addAccount('DEVELOPER');
+
+    expect((await world.service.list(developer)).bootstrapAvailable).toBe(true);
+
+    const curator = world.addAccount('CURATOR', 'INACTIVE');
+    expect((await world.service.list(developer)).bootstrapAvailable).toBe(
+      false,
+    );
+    expect((await world.service.list(curator)).bootstrapAvailable).toBe(false);
+  });
+
+  it('closes once the single bootstrap invitation is used', async () => {
+    const world = createWorld();
+    const developer = world.addAccount('DEVELOPER');
+    world.faults.accountCreate = false;
+    world.faults.inviteThrows = true; // unconfirmed: the slot stays taken
+    await caught(world.service.create(invite('a@usc.edu.ph'), developer));
+
+    expect((await world.service.list(developer)).bootstrapAvailable).toBe(
+      false,
+    );
   });
 });

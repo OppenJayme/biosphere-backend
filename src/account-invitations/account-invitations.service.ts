@@ -80,7 +80,8 @@ const REQUEST_SELECT = {
   created_at: true,
   provisioning_started_at: true,
   bootstrap: true,
-  requester: { select: PERSON_SELECT },
+  // status is read for the approval-time recheck of the requester.
+  requester: { select: { ...PERSON_SELECT, status: true } },
   reviewer: { select: PERSON_SELECT },
 } satisfies Prisma.account_invitation_requestSelect;
 
@@ -152,20 +153,22 @@ export class AccountInvitationsService {
     const now = new Date();
     const requests = this.prisma.account_invitation_request;
 
-    const [items, total, needsAction, open, decided, all] = await Promise.all([
-      requests.findMany({
-        where: this.viewWhere(view, actor, now),
-        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * limit,
-        take: limit,
-        select: REQUEST_SELECT,
-      }),
-      requests.count({ where: this.viewWhere(view, actor, now) }),
-      requests.count({ where: this.viewWhere('needs-action', actor, now) }),
-      requests.count({ where: this.viewWhere('open', actor, now) }),
-      requests.count({ where: this.viewWhere('decided', actor, now) }),
-      requests.count(),
-    ]);
+    const [items, total, needsAction, open, decided, all, bootstrapAvailable] =
+      await Promise.all([
+        requests.findMany({
+          where: this.viewWhere(view, actor, now),
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          skip: (page - 1) * limit,
+          take: limit,
+          select: REQUEST_SELECT,
+        }),
+        requests.count({ where: this.viewWhere(view, actor, now) }),
+        requests.count({ where: this.viewWhere('needs-action', actor, now) }),
+        requests.count({ where: this.viewWhere('open', actor, now) }),
+        requests.count({ where: this.viewWhere('decided', actor, now) }),
+        requests.count(),
+        this.bootstrapOpenFor(actor),
+      ]);
 
     return {
       items: items.map((row) => this.toEntity(row, actor, now)),
@@ -173,6 +176,7 @@ export class AccountInvitationsService {
       page,
       limit,
       counts: { needsAction, open, decided, all },
+      bootstrapAvailable,
     };
   }
 
@@ -268,10 +272,19 @@ export class AccountInvitationsService {
       actor,
       APPROVE_INVITATION_ACTION,
     );
+    if (!this.requesterStillValid(request)) {
+      await this.cancelForInactiveRequester(request, actor);
+    }
 
     const startedAt = new Date();
+    // The requester check is repeated inside the claim, so a deactivation
+    // between the check above and this write still stops the email.
     const claimed = await this.prisma.account_invitation_request.updateMany({
-      where: { id, status: 'PENDING' },
+      where: {
+        id,
+        status: 'PENDING',
+        requester: { status: 'ACTIVE', role: request.requester.role },
+      },
       data: {
         status: 'PROVISIONING',
         reviewed_by: actor.accountId,
@@ -286,11 +299,14 @@ export class AccountInvitationsService {
         actor,
         APPROVE_INVITATION_ACTION,
         'FAILED',
-        { reason: 'The request was no longer pending.' },
+        {
+          reason:
+            'The request was no longer pending, or its requester was deactivated.',
+        },
         id,
       );
       throw new ConflictException(
-        'This request was already reviewed or cancelled. Reload the list.',
+        'This request changed before it could be approved: it was reviewed, cancelled, or its requester was deactivated. Nothing was sent. Reload the list.',
       );
     }
 
@@ -573,7 +589,13 @@ export class AccountInvitationsService {
     actor: AuthenticatedUser,
     dto: CreateInvitationRequestDto,
   ): Promise<boolean> {
-    if (actor.role !== 'DEVELOPER' || dto.role !== 'CURATOR') return false;
+    if (dto.role !== 'CURATOR') return false;
+    return this.bootstrapOpenFor(actor);
+  }
+
+  /** Whether this person's next curator invitation would skip review. */
+  private async bootstrapOpenFor(actor: AuthenticatedUser): Promise<boolean> {
+    if (actor.role !== 'DEVELOPER') return false;
     const [curators, bootstraps] = await Promise.all([
       this.prisma.user_account.count({ where: { role: 'CURATOR' } }),
       this.prisma.account_invitation_request.count({
@@ -897,6 +919,46 @@ export class AccountInvitationsService {
     return request.bootstrap
       ? request.requested_by === actor.accountId
       : this.mayReview(request, actor);
+  }
+
+  /**
+   * The person who asked must still be an active account in the role they
+   * asked as (review, 2026-11-30). Roles do not change today; the role check
+   * keeps the pairing honest if that ever changes.
+   */
+  private requesterStillValid(request: RequestRecord) {
+    return (
+      request.requester.status === 'ACTIVE' &&
+      approverRoleFor(request.requester.role) === request.approver_role
+    );
+  }
+
+  /** Withdraws a request whose requester is no longer active; nothing is sent. */
+  private async cancelForInactiveRequester(
+    request: RequestRecord,
+    actor: AuthenticatedUser,
+  ): Promise<never> {
+    const note =
+      'Cancelled automatically: the person who requested it is no longer an active account.';
+    await this.prisma.account_invitation_request.updateMany({
+      where: { id: request.id, status: 'PENDING' },
+      data: { status: 'CANCELLED', review_note: note, updated_at: new Date() },
+    });
+    await this.audit(
+      actor,
+      APPROVE_INVITATION_ACTION,
+      'DENIED',
+      {
+        email: request.email,
+        requestedBy: request.requested_by,
+        reason: note,
+        result: 'CANCELLED',
+      },
+      request.id,
+    );
+    throw new ConflictException(
+      'The person who requested this invitation is no longer active, so the request was cancelled and nothing was sent.',
+    );
   }
 
   /** Loads a request and refuses anyone who may not review it. */

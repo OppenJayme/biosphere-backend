@@ -124,4 +124,10 @@ export class InvitationRequestPage {
 
   @ApiProperty({ type: InvitationRequestCounts })
   counts!: InvitationRequestCounts;
+
+  @ApiProperty({
+    description:
+      "True only for the Developer while the one-time first-curator invitation is still available: the next curator invitation would be sent without review. The frontend's wording follows this instead of guessing.",
+  })
+  bootstrapAvailable!: boolean;
 }
