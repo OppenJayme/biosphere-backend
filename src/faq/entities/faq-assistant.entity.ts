@@ -7,13 +7,13 @@ export const FAQ_AI_NOTICE =
   'Some answers are reworded by AI from approved museum FAQs; check the linked FAQ for the exact wording.';
 
 export const FAQ_NO_MATCH_MESSAGE =
-  'No approved answer is available for that question. Please send it through the General Inquiry form so a curator can respond.';
+  "Thanks for asking! I couldn't find enough information in the museum's FAQs to answer that confidently. Please send a General Inquiry so a curator can help.";
 
 export const FAQ_CLARIFICATION_MESSAGE =
   'More than one approved question matches. Which one did you mean?';
 
 export const FAQ_CONTEXT_MESSAGE =
-  'I could not find an approved answer for that follow-up. Please ask a complete museum question, choose an approved FAQ, or send a General Inquiry.';
+  "I couldn't find enough museum information to answer that follow-up. Try asking a complete question or choosing a suggested topic, or send a General Inquiry so a curator can help.";
 
 export const FAQ_VISIT_REQUEST_MESSAGE =
   'The assistant cannot submit, approve, change, or cancel Visit Requests. To request a visit, use the Visit Request form. To follow up on, change, or cancel a request you already sent, send a General Inquiry with your reference number.';
