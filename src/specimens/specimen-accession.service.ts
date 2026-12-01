@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   AccessionNumberAvailability,
   AccessionNumberHolder,
+  NextAccessionNumber,
 } from './entities/accession-number.entity';
 import { SpecimenStatus } from './entities/specimen.entity';
 
@@ -125,10 +126,26 @@ export class SpecimenAccessionService {
     client: SpecimenAllocator,
     at: Date = new Date(),
   ): Promise<string> {
-    const year = accessionYear(at);
     await client.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(${ACCESSION_ALLOCATION_LOCK})`,
     );
+    return this.nextNumber(client, at);
+  }
+
+  /**
+   * The number the next record would get if it were saved now, for the
+   * curator form's "Assign automatically" (panel feedback, 2026-12-01).
+   * Read-only: it takes no lock and reserves nothing, so another save may
+   * claim the number first. The form then submits it as an entered number,
+   * and the usual uniqueness check answers 409 ACCESSION_NUMBER_TAKEN.
+   */
+  async previewNext(at: Date = new Date()): Promise<NextAccessionNumber> {
+    return { accessionNumber: await this.nextNumber(this.prisma, at) };
+  }
+
+  /** The year's highest generated number plus one, Archived records included. */
+  private async nextNumber(client: SpecimenReader, at: Date): Promise<string> {
+    const year = accessionYear(at);
     const pattern = `^${ACCESSION_PREFIX}-${year}-[0-9]+$`;
     const prefixLength = `${ACCESSION_PREFIX}-${year}-`.length;
     // Select substring's numeric-position overload. An untyped PostgreSQL

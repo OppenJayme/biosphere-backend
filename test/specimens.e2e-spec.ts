@@ -1316,6 +1316,23 @@ describe('Specimens (e2e)', () => {
         .query({ accessionNumber: '2026.1.1' })
         .set('Authorization', `Bearer ${developerToken}`)
         .expect(403));
+
+    it('previews the next generated number without reserving it', async () => {
+      queryRawMock.mockReturnValue([{ last: 26 }]);
+
+      const response = await request(app.getHttpServer())
+        .get('/specimens/next-accession-number')
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(200);
+
+      expect(response.body.accessionNumber).toMatch(/^USC-BM-[0-9]{4}-0027$/);
+    });
+
+    it('limits the next-number preview to curators', () =>
+      request(app.getHttpServer())
+        .get('/specimens/next-accession-number')
+        .set('Authorization', `Bearer ${developerToken}`)
+        .expect(403));
   });
 
   it('returns the server-authoritative Cataloging readiness checklist', async () => {
