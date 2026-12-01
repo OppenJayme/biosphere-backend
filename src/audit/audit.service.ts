@@ -28,6 +28,15 @@ const AUDIT_LOG_INCLUDE = {
   },
 } satisfies Prisma.audit_logInclude;
 
+/**
+ * Limits a read to some modules, for callers outside the curator Audit Log. The Developer
+ * interface uses it to see only developer, invitation and sign-in entries (REQ-4.2-08).
+ * Without a scope, every module is readable, as the curator Audit Log has always worked.
+ */
+export interface AuditScope {
+  modules: readonly string[];
+}
+
 type AuditLogWithActor = audit_log & {
   user_account: {
     id: string;
@@ -40,8 +49,12 @@ type AuditLogWithActor = audit_log & {
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(query: ListAuditLogsQueryDto): Promise<AuditLogPage> {
+  async findAll(
+    query: ListAuditLogsQueryDto,
+    scope?: AuditScope,
+  ): Promise<AuditLogPage> {
     const where = this.buildWhere(query);
+    if (scope) where.AND = [this.scopeWhere(scope)];
     const skip = (query.page - 1) * query.limit;
     const [items, total] = await this.prisma.$transaction([
       this.prisma.audit_log.findMany({
@@ -62,13 +75,29 @@ export class AuditService {
     };
   }
 
-  async findOne(id: string): Promise<AuditLogEntry> {
+  async findOne(id: string, scope?: AuditScope): Promise<AuditLogEntry> {
     const item = await this.prisma.audit_log.findUnique({
       where: { id },
       include: AUDIT_LOG_INCLUDE,
     });
-    if (!item) throw new NotFoundException(`Audit log ${id} not found`);
+    // Out of scope looks the same as missing, so an id cannot reveal another module's entry.
+    if (!item || (scope && !this.inScope(item.module, scope))) {
+      throw new NotFoundException(`Audit log ${id} not found`);
+    }
     return this.toEntity(item);
+  }
+
+  private scopeWhere(scope: AuditScope): Prisma.audit_logWhereInput {
+    return {
+      OR: scope.modules.map((module) => ({
+        module: { equals: module, mode: Prisma.QueryMode.insensitive },
+      })),
+    };
+  }
+
+  private inScope(module: string, scope: AuditScope): boolean {
+    const name = module.toLowerCase();
+    return scope.modules.some((allowed) => allowed.toLowerCase() === name);
   }
 
   private buildWhere(query: ListAuditLogsQueryDto): Prisma.audit_logWhereInput {

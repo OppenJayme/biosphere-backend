@@ -14,6 +14,7 @@ import { SUPABASE_CLIENT } from '../supabase/supabase.constants';
 import { StorageService } from '../supabase/storage.service';
 import { glbBytes } from '../../test/fixtures/glb';
 import { EXTERNAL_GLB_REFERENCES } from './glb-validation';
+import { MailService } from '../mail/mail.service';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -62,6 +63,10 @@ const storageServiceMock = {
   upload: jest.fn(),
   remove: jest.fn(),
   download: jest.fn(),
+};
+
+const mailMock = {
+  send: jest.fn(),
 };
 
 const FRONTEND_URL = 'https://app.biosphere.test';
@@ -143,6 +148,7 @@ describe('DeveloperService', () => {
     storageServiceMock.download.mockResolvedValue(glbBytes());
     prismaMock.users.findFirst.mockResolvedValue(null);
     prismaMock.users.findMany.mockResolvedValue([]);
+    prismaMock.users.findUnique.mockResolvedValue(null);
     supabaseMock.auth.admin.deleteUser.mockResolvedValue({
       data: {},
       error: null,
@@ -160,8 +166,10 @@ describe('DeveloperService', () => {
         { provide: SUPABASE_CLIENT, useValue: supabaseMock },
         { provide: StorageService, useValue: storageServiceMock },
         { provide: ConfigService, useValue: configServiceMock },
+        { provide: MailService, useValue: mailMock },
       ],
     }).compile();
+    mailMock.send.mockResolvedValue({ delivered: true, result: 'SENT <id>' });
 
     service = module.get<DeveloperService>(DeveloperService);
   });
@@ -188,7 +196,11 @@ describe('DeveloperService', () => {
 
       prismaMock.user_account.findMany.mockResolvedValue([row]);
       prismaMock.users.findMany.mockResolvedValue([
-        { id: 'auth-a', raw_app_meta_data: { role: 'CURATOR' } },
+        {
+          id: 'auth-a',
+          email: 'curator.a@usc.edu.ph',
+          raw_app_meta_data: { role: 'CURATOR' },
+        },
       ]);
 
       const result = await service.listCuratorAccounts();
@@ -197,11 +209,16 @@ describe('DeveloperService', () => {
         where: { role: 'CURATOR' },
         orderBy: { created_at: 'desc' },
       });
+      expect(prismaMock.users.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['auth-a'] } },
+        select: { id: true, email: true },
+      });
       expect(result).toEqual([
         {
           id: 'a',
           authUserId: 'auth-a',
           fullName: 'Curator A',
+          email: 'curator.a@usc.edu.ph',
           role: 'CURATOR',
           status: 'ACTIVE',
           inviteAccepted: true,
@@ -507,6 +524,7 @@ describe('DeveloperService', () => {
         id: 'cur-1',
         authUserId: 'auth-cur-1',
         fullName: 'Curator One',
+        email: null,
         role: 'CURATOR',
         status: 'INACTIVE',
         inviteAccepted: false,
@@ -547,6 +565,179 @@ describe('DeveloperService', () => {
           }),
         }),
       );
+    });
+
+    describe('status emails', () => {
+      const curator = {
+        id: 'cur-1',
+        auth_user_id: 'auth-cur-1',
+        full_name: 'Curator One',
+        role: 'CURATOR',
+        status: 'ACTIVE',
+        avatar_path: null,
+        created_at: new Date('2026-01-01'),
+        updated_at: new Date('2026-01-02'),
+      };
+
+      function given(before: string, after: string) {
+        prismaMock.user_account.findUnique.mockImplementation(({ where }) =>
+          where?.auth_user_id
+            ? Promise.resolve({ id: ACTING_DEVELOPER_ACCOUNT_ID })
+            : Promise.resolve({ ...curator, status: before }),
+        );
+        prismaMock.user_account.update.mockResolvedValue({
+          ...curator,
+          status: after,
+        });
+        prismaMock.users.findUnique.mockResolvedValue({
+          email: 'curator.one@usc.edu.ph',
+        });
+      }
+
+      function emailAudits() {
+        return (
+          prismaMock.audit_log.create.mock.calls as [
+            { data: Record<string, unknown> },
+          ][]
+        )
+          .map(([args]) => args.data)
+          .filter((data) => data.action === 'SEND_ACCOUNT_STATUS_EMAIL');
+      }
+
+      it('emails a deactivated curator the formal authorization and audits the send', async () => {
+        given('ACTIVE', 'INACTIVE');
+
+        await service.updateCuratorStatus(
+          'cur-1',
+          { status: 'INACTIVE', authorizationReason: 'Memo 2026-12 <b>' },
+          ACTING_DEVELOPER_AUTH_ID,
+        );
+
+        expect(prismaMock.users.findUnique).toHaveBeenCalledWith({
+          where: { id: 'auth-cur-1' },
+          select: { email: true },
+        });
+        expect(mailMock.send).toHaveBeenCalledTimes(1);
+        const [email] = mailMock.send.mock.calls[0] as [
+          { to: string; subject: string; text: string; html: string },
+        ];
+        expect(email.to).toBe('curator.one@usc.edu.ph');
+        expect(email.subject).toBe(
+          'Your BioSphere account has been deactivated',
+        );
+        expect(email.text).toContain('Memo 2026-12 <b>');
+        expect(email.html).toContain('Memo 2026-12 &lt;b&gt;');
+        expect(email.html).not.toContain('<b>');
+        expect(emailAudits()).toEqual([
+          expect.objectContaining({
+            affected_record_id: 'cur-1',
+            status: 'SUCCESS',
+            details: { change: 'DEACTIVATED', deliveryResult: 'SENT <id>' },
+          }),
+        ]);
+      });
+
+      it('emails a reactivated curator', async () => {
+        given('INACTIVE', 'ACTIVE');
+
+        await service.updateCuratorStatus(
+          'cur-1',
+          { status: 'ACTIVE', authorizationReason: 'Memo 2026-13' },
+          ACTING_DEVELOPER_AUTH_ID,
+        );
+
+        const [email] = mailMock.send.mock.calls[0] as [
+          { subject: string; text: string },
+        ];
+        expect(email.subject).toBe(
+          'Your BioSphere account has been reactivated',
+        );
+        expect(email.text).toContain('Memo 2026-13');
+        expect(emailAudits()).toEqual([
+          expect.objectContaining({
+            details: expect.objectContaining({ change: 'REACTIVATED' }),
+          }),
+        ]);
+      });
+
+      it('sends nothing when the status does not change', async () => {
+        given('INACTIVE', 'INACTIVE');
+
+        await service.updateCuratorStatus(
+          'cur-1',
+          { status: 'INACTIVE', authorizationReason: 'Memo' },
+          ACTING_DEVELOPER_AUTH_ID,
+        );
+
+        expect(mailMock.send).not.toHaveBeenCalled();
+        expect(emailAudits()).toEqual([]);
+      });
+
+      it('keeps the status change and audits FAILED when the email is not delivered', async () => {
+        given('ACTIVE', 'INACTIVE');
+        mailMock.send.mockResolvedValue({
+          delivered: false,
+          result: 'FAILED 400 invalid sender',
+        });
+
+        await expect(
+          service.updateCuratorStatus(
+            'cur-1',
+            { status: 'INACTIVE', authorizationReason: 'Memo' },
+            ACTING_DEVELOPER_AUTH_ID,
+          ),
+        ).resolves.toMatchObject({ status: 'INACTIVE' });
+
+        expect(emailAudits()).toEqual([
+          expect.objectContaining({
+            status: 'FAILED',
+            details: {
+              change: 'DEACTIVATED',
+              deliveryResult: 'FAILED 400 invalid sender',
+            },
+          }),
+        ]);
+      });
+
+      it('keeps the status change when the address lookup throws', async () => {
+        given('ACTIVE', 'INACTIVE');
+        prismaMock.users.findUnique.mockRejectedValue(new Error('db down'));
+
+        await expect(
+          service.updateCuratorStatus(
+            'cur-1',
+            { status: 'INACTIVE', authorizationReason: 'Memo' },
+            ACTING_DEVELOPER_AUTH_ID,
+          ),
+        ).resolves.toMatchObject({ status: 'INACTIVE' });
+
+        expect(mailMock.send).not.toHaveBeenCalled();
+        expect(emailAudits()).toEqual([
+          expect.objectContaining({ status: 'FAILED' }),
+        ]);
+      });
+
+      it('audits FAILED without sending when the curator has no email address', async () => {
+        given('ACTIVE', 'INACTIVE');
+        prismaMock.users.findUnique.mockResolvedValue({ email: null });
+
+        await service.updateCuratorStatus(
+          'cur-1',
+          { status: 'INACTIVE', authorizationReason: 'Memo' },
+          ACTING_DEVELOPER_AUTH_ID,
+        );
+
+        expect(mailMock.send).not.toHaveBeenCalled();
+        expect(emailAudits()).toEqual([
+          expect.objectContaining({
+            status: 'FAILED',
+            details: {
+              change: 'DEACTIVATED',
+              deliveryResult: 'NOT_SENT no email address',
+            },
+          }),
+        ]);
+      });
     });
   });
 
@@ -621,6 +812,13 @@ describe('DeveloperService', () => {
 
     it('deactivates the outgoing curator and audits the handover in one transaction', async () => {
       given();
+      prismaMock.users.findUnique.mockImplementation(({ select }) =>
+        Promise.resolve(
+          select?.email
+            ? { email: 'outgoing@usc.edu.ph' }
+            : { last_sign_in_at: new Date('2026-11-07') },
+        ),
+      );
 
       const result = await service.handOverCurator(
         dto,
@@ -651,7 +849,24 @@ describe('DeveloperService', () => {
             authorizationReason: dto.authorizationReason,
           },
         },
+        expect.objectContaining({
+          affected_record_id: OUTGOING,
+          action: 'SEND_ACCOUNT_STATUS_EMAIL',
+          status: 'SUCCESS',
+          details: { change: 'DEACTIVATED', deliveryResult: 'SENT <id>' },
+        }),
       ]);
+      expect(prismaMock.users.findUnique).toHaveBeenCalledWith({
+        where: { id: `auth-${OUTGOING}` },
+        select: { email: true },
+      });
+      expect(mailMock.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'outgoing@usc.edu.ph',
+          subject: 'Your BioSphere account has been deactivated',
+          text: expect.stringContaining(dto.authorizationReason),
+        }),
+      );
       expect(result.outgoing).toMatchObject({
         id: OUTGOING,
         status: 'INACTIVE',
