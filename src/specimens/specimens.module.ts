@@ -20,6 +20,7 @@ import { SpecimenDetailsService } from './specimen-details.service';
 import { SpecimenImportController } from './specimen-import.controller';
 import { SpecimenImportService } from './specimen-import.service';
 import { SpecimenAccessionService } from './specimen-accession.service';
+import { SpecimenSuggestionsService } from './specimen-suggestions.service';
 import { SpecimenCatalogingService } from './specimen-cataloging.service';
 import { SpecimenDuplicatesController } from './specimen-duplicates.controller';
 import { SpecimenDuplicatesService } from './specimen-duplicates.service';
@@ -54,6 +55,7 @@ import { SpecimenRecordService } from './specimen-record.service';
     SpecimenTagsService,
     CollectionsService,
     SpecimenRecordService,
+    SpecimenSuggestionsService,
   ],
   exports: [
     SpecimenDetailsService,

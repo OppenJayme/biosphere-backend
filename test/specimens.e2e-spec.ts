@@ -1316,6 +1316,91 @@ describe('Specimens (e2e)', () => {
         .query({ accessionNumber: '2026.1.1' })
         .set('Authorization', `Bearer ${developerToken}`)
         .expect(403));
+
+    it('previews the next generated number without reserving it', async () => {
+      queryRawMock.mockReturnValue([{ last: 26 }]);
+
+      const response = await request(app.getHttpServer())
+        .get('/specimens/next-accession-number')
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(200);
+
+      expect(response.body.accessionNumber).toMatch(/^USC-BM-[0-9]{4}-0027$/);
+    });
+
+    it('limits the next-number preview to curators', () =>
+      request(app.getHttpServer())
+        .get('/specimens/next-accession-number')
+        .set('Authorization', `Bearer ${developerToken}`)
+        .expect(403));
+
+    it('suggests species already in the catalog, with their taxonomy', async () => {
+      queryRawMock.mockReturnValue([
+        {
+          common_name: 'Philippine eagle',
+          scientific_name: 'Pithecophaga jefferyi',
+          kingdom: 'Animalia',
+          phylum: 'Chordata',
+          class: 'Aves',
+          order_name: 'Accipitriformes',
+          family: 'Accipitridae',
+          genus: 'Pithecophaga',
+          species: 'jefferyi',
+          ecological_role: null,
+          conservation_status: 'Critically Endangered',
+          record_count: 2,
+        },
+      ]);
+
+      const response = await request(app.getHttpServer())
+        .get('/specimens/taxon-suggestions')
+        .query({ q: ' eagle ' })
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(200);
+
+      expect(response.body).toEqual([
+        expect.objectContaining({
+          commonName: 'Philippine eagle',
+          orderName: 'Accipitriformes',
+          recordCount: 2,
+        }),
+      ]);
+    });
+
+    it('needs at least two characters for a species lookup', () =>
+      request(app.getHttpServer())
+        .get('/specimens/taxon-suggestions')
+        .query({ q: 'e' })
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(400));
+
+    it('suggests provenance values for a known field only', async () => {
+      queryRawMock.mockReturnValue([
+        { value: 'J. Dela Cruz', record_count: 3 },
+      ]);
+
+      const response = await request(app.getHttpServer())
+        .get('/specimens/provenance-suggestions')
+        .query({ field: 'COLLECTOR', q: 'dela' })
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(200);
+      expect(response.body).toEqual([
+        { value: 'J. Dela Cruz', recordCount: 3 },
+      ]);
+
+      await request(app.getHttpServer())
+        .get('/specimens/provenance-suggestions')
+        .query({ field: 'collector; drop table specimen' })
+        .set('Authorization', `Bearer ${curatorToken}`)
+        .expect(400);
+    });
+
+    it('limits cataloging suggestions to curators', () =>
+      request(app.getHttpServer())
+        .get('/specimens/provenance-suggestions')
+        .query({ field: 'DONOR' })
+        .set('Authorization', `Bearer ${developerToken}`)
+        .expect(403));
   });
 
   it('returns the server-authoritative Cataloging readiness checklist', async () => {

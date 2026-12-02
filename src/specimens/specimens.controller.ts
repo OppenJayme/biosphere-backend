@@ -30,7 +30,10 @@ import {
 import { SearchSpecimensQueryDto } from './dto/search-specimens-query.dto';
 import { SetPublicDisplayDto } from './dto/set-public-display.dto';
 import { UpdateSpecimenDto } from './dto/update-specimen.dto';
-import { AccessionNumberAvailability } from './entities/accession-number.entity';
+import {
+  AccessionNumberAvailability,
+  NextAccessionNumber,
+} from './entities/accession-number.entity';
 import { CatalogReadiness } from './entities/catalog-readiness.entity';
 import { SpecimenCreateResult } from './entities/specimen-duplicate.entity';
 import { SpecimenRevisionPage } from './entities/specimen-revision.entity';
@@ -40,6 +43,15 @@ import { SpecimenAccessionService } from './specimen-accession.service';
 import { SpecimenCatalogingService } from './specimen-cataloging.service';
 import { SpecimenDuplicatesService } from './specimen-duplicates.service';
 import { SpecimenRecordService } from './specimen-record.service';
+import { SpecimenSuggestionsService } from './specimen-suggestions.service';
+import {
+  ProvenanceSuggestionsQueryDto,
+  TaxonSuggestionsQueryDto,
+} from './dto/specimen-suggestions-query.dto';
+import {
+  ProvenanceSuggestion,
+  TaxonSuggestion,
+} from './entities/specimen-suggestion.entity';
 import { SpecimensService } from './specimens.service';
 
 @ApiTags('specimens')
@@ -52,6 +64,7 @@ export class SpecimensController {
     private readonly catalogingService: SpecimenCatalogingService,
     private readonly accession: SpecimenAccessionService,
     private readonly records: SpecimenRecordService,
+    private readonly suggestions: SpecimenSuggestionsService,
   ) {}
 
   @Post('record')
@@ -145,6 +158,43 @@ export class SpecimensController {
       query.accessionNumber,
       query.excludeSpecimenId,
     );
+  }
+
+  @Get('next-accession-number')
+  @ApiOperation({
+    summary: 'Preview the next generated accession number',
+    description:
+      'Read-only: nothing is reserved. Saving a record with a blank number still allocates under a lock; a record saved with this previewed number is checked like any entered number and can be refused with 409 ACCESSION_NUMBER_TAKEN.',
+  })
+  @ApiOkResponse({ type: NextAccessionNumber })
+  previewNextAccessionNumber(): Promise<NextAccessionNumber> {
+    return this.accession.previewNext();
+  }
+
+  @Get('taxon-suggestions')
+  @ApiOperation({
+    summary: 'Species already in the catalog whose name contains a term',
+    description:
+      'Typing help for cataloging: each match carries the taxonomy of its most complete active record, so one pick can fill the classification. Read-only.',
+  })
+  @ApiOkResponse({ type: [TaxonSuggestion] })
+  suggestTaxa(
+    @Query() query: TaxonSuggestionsQueryDto,
+  ): Promise<TaxonSuggestion[]> {
+    return this.suggestions.taxa(query.q);
+  }
+
+  @Get('provenance-suggestions')
+  @ApiOperation({
+    summary: 'Collector, donor or location values already used',
+    description:
+      'Typing help for provenance fields, most used first; spellings differing only in case or spacing count as one. Read-only.',
+  })
+  @ApiOkResponse({ type: [ProvenanceSuggestion] })
+  suggestProvenance(
+    @Query() query: ProvenanceSuggestionsQueryDto,
+  ): Promise<ProvenanceSuggestion[]> {
+    return this.suggestions.provenance(query.field, query.q);
   }
 
   @Get(':id/revisions')
