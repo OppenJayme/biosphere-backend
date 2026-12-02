@@ -746,6 +746,20 @@ export const ROUTES: RouteEntry[] = [
   },
   {
     method: 'GET',
+    path: '/specimens/taxon-suggestions',
+    access: 'CURATOR',
+    controller: 'src/specimens/specimens.controller.ts',
+    handler: 'suggestTaxa',
+  },
+  {
+    method: 'GET',
+    path: '/specimens/provenance-suggestions',
+    access: 'CURATOR',
+    controller: 'src/specimens/specimens.controller.ts',
+    handler: 'suggestProvenance',
+  },
+  {
+    method: 'GET',
     path: '/specimens/:id/revisions',
     access: 'CURATOR',
     controller: 'src/specimens/specimens.controller.ts',
