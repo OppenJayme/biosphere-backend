@@ -33,3 +33,13 @@ export class AccessionNumberAvailability {
   @ApiPropertyOptional({ type: AccessionNumberHolder, nullable: true })
   conflictingSpecimen!: AccessionNumberHolder | null;
 }
+
+/** The next generated number, as a preview: it is not reserved. */
+export class NextAccessionNumber {
+  @ApiProperty({
+    example: 'USC-BM-2026-0027',
+    description:
+      'The number a record saved now would get. Not reserved: another save can take it first.',
+  })
+  accessionNumber!: string;
+}

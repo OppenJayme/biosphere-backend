@@ -739,6 +739,13 @@ export const ROUTES: RouteEntry[] = [
   },
   {
     method: 'GET',
+    path: '/specimens/next-accession-number',
+    access: 'CURATOR',
+    controller: 'src/specimens/specimens.controller.ts',
+    handler: 'previewNextAccessionNumber',
+  },
+  {
+    method: 'GET',
     path: '/specimens/:id/revisions',
     access: 'CURATOR',
     controller: 'src/specimens/specimens.controller.ts',

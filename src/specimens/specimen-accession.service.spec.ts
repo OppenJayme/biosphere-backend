@@ -65,6 +65,17 @@ describe('SpecimenAccessionService', () => {
       expect(lastSql().values).toContain('^USC-BM-2026-[0-9]+$');
     });
 
+    it('previews the next number without locking or reserving it', async () => {
+      queryRawMock.mockResolvedValue([{ last: 26 }]);
+
+      await expect(
+        service.previewNext(new Date('2026-06-01T00:00:00Z')),
+      ).resolves.toEqual({ accessionNumber: 'USC-BM-2026-0027' });
+
+      expect(executeRawMock).not.toHaveBeenCalled();
+      expect(lastSql().values).toContain('^USC-BM-2026-[0-9]+$');
+    });
+
     it('starts each year at 0001', async () => {
       queryRawMock.mockResolvedValue([{ last: null }]);
 

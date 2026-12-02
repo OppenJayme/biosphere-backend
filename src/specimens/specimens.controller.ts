@@ -30,7 +30,10 @@ import {
 import { SearchSpecimensQueryDto } from './dto/search-specimens-query.dto';
 import { SetPublicDisplayDto } from './dto/set-public-display.dto';
 import { UpdateSpecimenDto } from './dto/update-specimen.dto';
-import { AccessionNumberAvailability } from './entities/accession-number.entity';
+import {
+  AccessionNumberAvailability,
+  NextAccessionNumber,
+} from './entities/accession-number.entity';
 import { CatalogReadiness } from './entities/catalog-readiness.entity';
 import { SpecimenCreateResult } from './entities/specimen-duplicate.entity';
 import { SpecimenRevisionPage } from './entities/specimen-revision.entity';
@@ -145,6 +148,17 @@ export class SpecimensController {
       query.accessionNumber,
       query.excludeSpecimenId,
     );
+  }
+
+  @Get('next-accession-number')
+  @ApiOperation({
+    summary: 'Preview the next generated accession number',
+    description:
+      'Read-only: nothing is reserved. Saving a record with a blank number still allocates under a lock; a record saved with this previewed number is checked like any entered number and can be refused with 409 ACCESSION_NUMBER_TAKEN.',
+  })
+  @ApiOkResponse({ type: NextAccessionNumber })
+  previewNextAccessionNumber(): Promise<NextAccessionNumber> {
+    return this.accession.previewNext();
   }
 
   @Get(':id/revisions')
