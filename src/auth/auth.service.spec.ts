@@ -324,6 +324,27 @@ describe('AuthService', () => {
       });
     });
 
+    it('tells the client the account is inactive in the 403 body', async () => {
+      signInSucceeds();
+      userAccountFindUnique.mockResolvedValue({
+        id: 'account-1',
+        role: 'CURATOR',
+        status: 'INACTIVE',
+      });
+
+      const denied: unknown = await service
+        .login('curator@example.com', 'password')
+        .catch((error: unknown) => error);
+
+      expect(denied).toBeInstanceOf(ForbiddenException);
+      expect((denied as ForbiddenException).getResponse()).toEqual({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'This BioSphere account is inactive.',
+        reason: 'INACTIVE_ACCOUNT',
+      });
+    });
+
     it('records a login denied for a user with no BioSphere account', async () => {
       signInSucceeds();
       userAccountFindUnique.mockResolvedValue(null);

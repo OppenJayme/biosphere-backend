@@ -215,4 +215,120 @@ describe('AuditService', () => {
     auditDelegate.findUnique.mockResolvedValueOnce(null);
     await expect(service.findOne(LOG_ID)).rejects.toThrow(NotFoundException);
   });
+
+  describe('with a module scope', () => {
+    const scope = { modules: ['developer', 'auth'] };
+
+    it('lists only the scoped modules, on top of the caller filters', async () => {
+      await service.findAll(
+        { search: 'login', result: AuditResult.DENIED, page: 1, limit: 20 },
+        scope,
+      );
+
+      const call = auditDelegate.findMany.mock.calls[0][0] as {
+        where: Prisma.audit_logWhereInput;
+      };
+      expect(call.where).toMatchObject({
+        status: 'DENIED',
+        AND: [
+          {
+            OR: [
+              {
+                module: {
+                  equals: 'developer',
+                  mode: Prisma.QueryMode.insensitive,
+                },
+              },
+              {
+                module: { equals: 'auth', mode: Prisma.QueryMode.insensitive },
+              },
+            ],
+          },
+        ],
+      });
+      // The caller's own search stays a separate OR.
+      expect(call.where.OR).toEqual(
+        expect.arrayContaining([
+          { action: { contains: 'login', mode: Prisma.QueryMode.insensitive } },
+        ]),
+      );
+      expect(auditDelegate.count).toHaveBeenCalledWith({ where: call.where });
+    });
+
+    it('cannot be widened by asking for another module', async () => {
+      await service.findAll({ module: 'specimens', page: 1, limit: 20 }, scope);
+
+      const call = auditDelegate.findMany.mock.calls[0][0] as {
+        where: Prisma.audit_logWhereInput;
+      };
+      // Both conditions apply, so a module outside the scope matches nothing.
+      expect(call.where.module).toEqual({
+        equals: 'specimens',
+        mode: Prisma.QueryMode.insensitive,
+      });
+      expect(call.where.AND).toHaveLength(1);
+    });
+
+    it('adds the scope to existing AND filters instead of replacing them', async () => {
+      const existing: Prisma.audit_logWhereInput = { action: 'LOGIN' };
+      jest
+        .spyOn(
+          service as unknown as {
+            buildWhere: () => Prisma.audit_logWhereInput;
+          },
+          'buildWhere',
+        )
+        .mockReturnValue({ AND: existing });
+
+      await service.findAll({ page: 1, limit: 20 }, scope);
+
+      const call = auditDelegate.findMany.mock.calls[0][0] as {
+        where: Prisma.audit_logWhereInput;
+      };
+      expect(call.where.AND).toEqual([
+        existing,
+        {
+          OR: [
+            {
+              module: {
+                equals: 'developer',
+                mode: Prisma.QueryMode.insensitive,
+              },
+            },
+            {
+              module: { equals: 'auth', mode: Prisma.QueryMode.insensitive },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('opens an entry from a scoped module', async () => {
+      auditDelegate.findUnique.mockResolvedValueOnce(
+        auditRecord({ module: 'Auth' }),
+      );
+      await expect(service.findOne(LOG_ID, scope)).resolves.toEqual(
+        expect.objectContaining({ id: LOG_ID, module: 'Auth' }),
+      );
+    });
+
+    it('reports an entry from another module as not found', async () => {
+      auditDelegate.findUnique.mockResolvedValueOnce(auditRecord());
+      await expect(service.findOne(LOG_ID, scope)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  it('keeps every module readable without a scope', async () => {
+    await service.findAll({ page: 1, limit: 20 });
+
+    const call = auditDelegate.findMany.mock.calls[0][0] as {
+      where: Prisma.audit_logWhereInput;
+    };
+    expect(call.where.AND).toBeUndefined();
+    await expect(service.findOne(LOG_ID)).resolves.toEqual(
+      expect.objectContaining({ module: 'specimens' }),
+    );
+  });
 });

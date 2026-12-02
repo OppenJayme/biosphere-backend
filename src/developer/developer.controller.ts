@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -22,12 +23,32 @@ import { HandOverCuratorDto } from './dto/hand-over-curator.dto';
 import { CreateArAssetDto } from './dto/create-ar-asset.dto';
 import { UpdateArAssetDto } from './dto/update-ar-asset.dto';
 import { ActivateArAssetDto } from './dto/activate-ar-asset.dto';
-import { MAX_AR_ASSET_SIZE_BYTES } from './developer.constants';
+import {
+  DEVELOPER_AUDIT_SCOPE,
+  MAX_AR_ASSET_SIZE_BYTES,
+} from './developer.constants';
+import { AuditService } from '../audit/audit.service';
+import { ListAuditLogsQueryDto } from '../audit/dto/list-audit-logs-query.dto';
 
 @Roles('DEVELOPER')
 @Controller('developer')
 export class DeveloperController {
-  constructor(private readonly developerService: DeveloperService) {}
+  constructor(
+    private readonly developerService: DeveloperService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  // ---- Audit log, read-only (developer, invitation and auth entries) ----
+
+  @Get('audit-logs')
+  listAuditLogs(@Query() query: ListAuditLogsQueryDto) {
+    return this.auditService.findAll(query, DEVELOPER_AUDIT_SCOPE);
+  }
+
+  @Get('audit-logs/:id')
+  getAuditLog(@Param('id', ParseUUIDPipe) id: string) {
+    return this.auditService.findOne(id, DEVELOPER_AUDIT_SCOPE);
+  }
 
   @Get('curators')
   listCurators() {

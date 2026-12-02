@@ -13,12 +13,21 @@ const MESSAGES: Record<AccountAccessDeniedReason, string> = {
 /**
  * A valid Supabase user that may not use BioSphere. Carries the reason and
  * the BioSphere account (when one exists) so the denial can be audited.
+ *
+ * The reason is also in the 403 body, so the sign-in page can tell a
+ * deactivated account apart from a wrong password. It is only reached after
+ * Supabase accepted the password, so it reveals nothing to a guesser.
  */
 export class AccountAccessDeniedException extends ForbiddenException {
   constructor(
     readonly reason: AccountAccessDeniedReason,
     readonly accountId: string | null,
   ) {
-    super(MESSAGES[reason]);
+    super({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: MESSAGES[reason],
+      reason,
+    });
   }
 }

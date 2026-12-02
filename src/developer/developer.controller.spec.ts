@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeveloperController } from './developer.controller';
 import { DeveloperService } from './developer.service';
+import { AuditService } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/types/auth.types';
 
 // NOTE: calling controller methods directly (as this file does) bypasses
@@ -20,6 +21,11 @@ const developerServiceMock = {
   removeArAsset: jest.fn(),
 };
 
+const auditServiceMock = {
+  findAll: jest.fn(),
+  findOne: jest.fn(),
+};
+
 const currentUser: AuthenticatedUser = {
   id: 'dev-uuid-1',
   accountId: 'dev-account-uuid-1',
@@ -37,6 +43,7 @@ describe('DeveloperController', () => {
       controllers: [DeveloperController],
       providers: [
         { provide: DeveloperService, useValue: developerServiceMock },
+        { provide: AuditService, useValue: auditServiceMock },
       ],
     }).compile();
 
@@ -175,5 +182,27 @@ describe('DeveloperController', () => {
       currentUser.id,
     );
     expect(result).toEqual({ id: 'asset-1', removed: true });
+  });
+
+  it('lists audit entries limited to the developer, invitation and auth modules', async () => {
+    const page = { items: [], total: 0, page: 1, limit: 50 };
+    auditServiceMock.findAll.mockResolvedValue(page);
+    const query = { page: 1, limit: 50 };
+
+    await expect(controller.listAuditLogs(query)).resolves.toBe(page);
+    expect(auditServiceMock.findAll).toHaveBeenCalledWith(query, {
+      modules: ['developer', 'account-invitations', 'auth'],
+    });
+  });
+
+  it('opens one audit entry within the same scope', async () => {
+    auditServiceMock.findOne.mockResolvedValue({ id: 'log-1' });
+
+    await expect(controller.getAuditLog('log-1')).resolves.toEqual({
+      id: 'log-1',
+    });
+    expect(auditServiceMock.findOne).toHaveBeenCalledWith('log-1', {
+      modules: ['developer', 'account-invitations', 'auth'],
+    });
   });
 });

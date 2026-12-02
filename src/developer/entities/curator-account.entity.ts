@@ -8,6 +8,8 @@ export class CuratorAccountEntity {
   id!: string;
   authUserId!: string;
   fullName!: string;
+  // The sign-in email from the Supabase auth user; null if it has none.
+  email!: string | null;
   role!: UserRole;
   status!: AccountStatus;
   // False until the invited curator has set a password. Status stays ACTIVE
