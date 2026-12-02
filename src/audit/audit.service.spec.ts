@@ -269,6 +269,40 @@ describe('AuditService', () => {
       expect(call.where.AND).toHaveLength(1);
     });
 
+    it('adds the scope to existing AND filters instead of replacing them', async () => {
+      const existing: Prisma.audit_logWhereInput = { action: 'LOGIN' };
+      jest
+        .spyOn(
+          service as unknown as {
+            buildWhere: () => Prisma.audit_logWhereInput;
+          },
+          'buildWhere',
+        )
+        .mockReturnValue({ AND: existing });
+
+      await service.findAll({ page: 1, limit: 20 }, scope);
+
+      const call = auditDelegate.findMany.mock.calls[0][0] as {
+        where: Prisma.audit_logWhereInput;
+      };
+      expect(call.where.AND).toEqual([
+        existing,
+        {
+          OR: [
+            {
+              module: {
+                equals: 'developer',
+                mode: Prisma.QueryMode.insensitive,
+              },
+            },
+            {
+              module: { equals: 'auth', mode: Prisma.QueryMode.insensitive },
+            },
+          ],
+        },
+      ]);
+    });
+
     it('opens an entry from a scoped module', async () => {
       auditDelegate.findUnique.mockResolvedValueOnce(
         auditRecord({ module: 'Auth' }),

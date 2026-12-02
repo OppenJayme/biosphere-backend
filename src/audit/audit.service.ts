@@ -54,7 +54,11 @@ export class AuditService {
     scope?: AuditScope,
   ): Promise<AuditLogPage> {
     const where = this.buildWhere(query);
-    if (scope) where.AND = [this.scopeWhere(scope)];
+    // Added to any AND filters buildWhere sets, never replacing them.
+    if (scope) {
+      const existing = where.AND === undefined ? [] : [where.AND].flat();
+      where.AND = [...existing, this.scopeWhere(scope)];
+    }
     const skip = (query.page - 1) * query.limit;
     const [items, total] = await this.prisma.$transaction([
       this.prisma.audit_log.findMany({
