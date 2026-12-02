@@ -44,6 +44,12 @@ import {
   MAX_AR_ASSET_SIZE_BYTES,
 } from './developer.constants';
 import { inspectGlb, type GlbMetadata } from './glb-validation';
+import { MailService } from '../mail/mail.service';
+import {
+  buildAccountStatusEmail,
+  SEND_ACCOUNT_STATUS_EMAIL_ACTION,
+  type AccountStatusChange,
+} from './account-status-email';
 
 type AuditStatus = 'SUCCESS' | 'FAILED' | 'DENIED';
 
@@ -90,6 +96,7 @@ export class DeveloperService {
     @Inject(SUPABASE_CLIENT) private readonly supabase: SupabaseClient,
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,
+    private readonly mail: MailService,
   ) {}
 
   // ===========================================================
@@ -102,13 +109,18 @@ export class DeveloperService {
       orderBy: { created_at: 'desc' },
     });
 
-    const pastInvite = await authUsersPastInvite(
-      this.prisma,
-      rows.map((row) => row.auth_user_id),
-    );
+    const authUserIds = rows.map((row) => row.auth_user_id);
+    const [pastInvite, emails] = await Promise.all([
+      authUsersPastInvite(this.prisma, authUserIds),
+      this.authEmails(authUserIds),
+    ]);
 
     return rows.map((row) =>
-      this.toCuratorAccountEntity(row, pastInvite.has(row.auth_user_id)),
+      this.toCuratorAccountEntity(
+        row,
+        pastInvite.has(row.auth_user_id),
+        emails.get(row.auth_user_id) ?? null,
+      ),
     );
   }
 
@@ -151,7 +163,7 @@ export class DeveloperService {
     });
 
     // A resend is only allowed while the invitation is still pending.
-    return this.toCuratorAccountEntity(resent.account, false);
+    return this.toCuratorAccountEntity(resent.account, false, resent.email);
   }
 
   async updateCuratorStatus(
@@ -214,13 +226,25 @@ export class DeveloperService {
       },
     });
 
-    const pastInvite = await authUsersPastInvite(this.prisma, [
-      updated.auth_user_id,
+    // Only a real change is emailed, so repeating a status sends nothing.
+    if (existing.status !== updated.status) {
+      await this.notifyAccountStatusChange(
+        updated,
+        updated.status === 'ACTIVE' ? 'REACTIVATED' : 'DEACTIVATED',
+        dto.authorizationReason,
+        actingDeveloperId,
+      );
+    }
+
+    const [pastInvite, emails] = await Promise.all([
+      authUsersPastInvite(this.prisma, [updated.auth_user_id]),
+      this.authEmails([updated.auth_user_id]),
     ]);
 
     return this.toCuratorAccountEntity(
       updated,
       pastInvite.has(updated.auth_user_id),
+      emails.get(updated.auth_user_id) ?? null,
     );
   }
 
@@ -275,17 +299,87 @@ export class DeveloperService {
       );
     }
 
-    const pastInvite = await authUsersPastInvite(this.prisma, [
-      result.outgoing.auth_user_id,
+    // After the commit: an email never holds the transaction open, and a
+    // failed email never undoes the handover.
+    await this.notifyAccountStatusChange(
+      result.outgoing,
+      'DEACTIVATED',
+      dto.authorizationReason,
+      actingDeveloperId,
+    );
+
+    const [pastInvite, emails] = await Promise.all([
+      authUsersPastInvite(this.prisma, [result.outgoing.auth_user_id]),
+      this.authEmails([
+        result.outgoing.auth_user_id,
+        result.successor.auth_user_id,
+      ]),
     ]);
     return {
       outgoing: this.toCuratorAccountEntity(
         result.outgoing,
         pastInvite.has(result.outgoing.auth_user_id),
+        emails.get(result.outgoing.auth_user_id) ?? null,
       ),
       // The handover only succeeds once the successor has accepted.
-      successor: this.toCuratorAccountEntity(result.successor, true),
+      successor: this.toCuratorAccountEntity(
+        result.successor,
+        true,
+        emails.get(result.successor.auth_user_id) ?? null,
+      ),
     };
+  }
+
+  /**
+   * Emails the curator that their account was deactivated or reactivated,
+   * with the formal authorization recorded for the change. Runs after the
+   * change is saved and never throws: a failed email leaves the change in
+   * place, and every attempt is audited with its delivery result.
+   */
+  private async notifyAccountStatusChange(
+    account: user_account,
+    change: AccountStatusChange,
+    authorization: string,
+    actingDeveloperId: string,
+  ): Promise<void> {
+    let delivered = false;
+    let result: string;
+    try {
+      const authUser = await this.prisma.users.findUnique({
+        where: { id: account.auth_user_id },
+        select: { email: true },
+      });
+      if (!authUser?.email) {
+        result = 'NOT_SENT no email address';
+      } else {
+        const sent = await this.mail.send(
+          buildAccountStatusEmail({
+            to: authUser.email,
+            fullName: account.full_name,
+            change,
+            authorization,
+          }),
+        );
+        delivered = sent.delivered;
+        result = sent.result;
+      }
+    } catch (error) {
+      result = `FAILED ${this.errorMessage(error)}`;
+    }
+
+    if (!delivered) {
+      this.logger.warn(
+        `Account ${change.toLowerCase()} email for ${account.id} was not sent: ${result}`,
+      );
+    }
+    await this.recordAudit({
+      actingAuthUserId: actingDeveloperId,
+      action: SEND_ACCOUNT_STATUS_EMAIL_ACTION,
+      affectedRecordId: account.id,
+      affectedRecordType: 'user_account',
+      status: delivered ? 'SUCCESS' : 'FAILED',
+      details: { change, deliveryResult: result },
+    });
   }
 
   private async applyHandover(
@@ -961,14 +1055,30 @@ export class DeveloperService {
     return error instanceof Error ? error.message : 'Unknown error';
   }
 
+  // Sign-in emails live on the Supabase auth user, not on user_account.
+  private async authEmails(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const users = await this.prisma.users.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, email: true },
+    });
+    return new Map(
+      users.flatMap((user) =>
+        user.email ? [[user.id, user.email] as const] : [],
+      ),
+    );
+  }
+
   private toCuratorAccountEntity(
     row: user_account,
     inviteAccepted: boolean,
+    email: string | null,
   ): CuratorAccountEntity {
     return {
       id: row.id,
       authUserId: row.auth_user_id,
       fullName: row.full_name,
+      email,
       role: row.role,
       status: row.status,
       inviteAccepted,
